@@ -38,6 +38,8 @@ def _format_settings(app_cfg: dict, settings: Settings, is_admin: bool) -> Setti
         export_conflict_policy=str(app_cfg["export_conflict_policy"]),
         ai_model_profile=str(app_cfg["ai_model_profile"]),
         ai_device_preference=str(app_cfg["ai_device_preference"]),
+        auto_clip_min_duration_sec=int(app_cfg["auto_clip_min_duration_sec"]),
+        auto_clip_max_duration_sec=int(app_cfg["auto_clip_max_duration_sec"]),
     )
 
 
@@ -75,14 +77,14 @@ def validate_directory(
             validate_recording_dir(payload.path, settings.recording_roots)
             return ValidateDirResponse(
                 valid=True,
-                message="录制目录 A 验证通过（路径在允许根目录内且可读）",
+                message="录制目录验证通过（路径在允许根目录内且可读）",
                 readable=True,
             )
         rec_path = Path(str(app_cfg["recording_dir"])) if app_cfg.get("recording_dir") else None
         validate_export_dir(payload.path, settings.export_roots, recording_dir=rec_path)
         return ValidateDirResponse(
             valid=True,
-            message="切片目录 B 验证通过（路径在允许根目录内且具备写权限）",
+            message="切片目录验证通过（路径在允许根目录内且具备写权限）",
             writable=True,
         )
     except PathSecurityError as exc:

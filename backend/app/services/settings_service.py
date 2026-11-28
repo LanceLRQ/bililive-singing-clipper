@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Any
 
+from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -24,6 +25,8 @@ def default_app_settings(settings: Settings) -> dict[str, Any]:
         "export_conflict_policy": "rename",
         "ai_model_profile": settings.ai_model_profile,
         "ai_device_preference": settings.ai_device,
+        "auto_clip_min_duration_sec": settings.auto_clip_min_duration_sec,
+        "auto_clip_max_duration_sec": settings.auto_clip_max_duration_sec,
     }
 
 
@@ -103,10 +106,20 @@ def update_app_settings(
         "export_conflict_policy",
         "ai_model_profile",
         "ai_device_preference",
+        "auto_clip_min_duration_sec",
+        "auto_clip_max_duration_sec",
     ):
         val = getattr(payload, field)
         if val is not None:
             current[field] = val
+
+    min_sec = int(current["auto_clip_min_duration_sec"])
+    max_sec = int(current["auto_clip_max_duration_sec"])
+    if max_sec < min_sec:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="自动剪辑最大时长不能小于最小时长",
+        )
 
     row = db.get(SystemSetting, APP_SETTINGS_KEY)
     if row is None:

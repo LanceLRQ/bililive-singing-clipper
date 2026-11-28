@@ -10,7 +10,7 @@ def test_browse_recordings_filters_supported_formats_and_isolates_symlinks(admin
 
     assert payload["current_path"] == ""
     assert payload["parent_path"] is None
-    assert payload["breadcrumbs"] == [{"name": "目录 A (录制资源)", "path": ""}]
+    assert payload["breadcrumbs"] == [{"name": "录制目录", "path": ""}]
 
     names = [item["name"] for item in payload["items"]]
     # Directories appear first, symlinks escaping roots are skipped, notes.txt is filtered out.
@@ -67,6 +67,7 @@ def test_browse_recordings_blocks_traversal_and_symlink_dir(admin_client):
 def test_browse_exports_directory_b(admin_client):
     root_b = admin_client.get("/api/files/exports")
     assert root_b.status_code == 200
+    assert root_b.json()["breadcrumbs"] == [{"name": "切片目录", "path": ""}]
     assert [i["name"] for i in root_b.json()["items"]] == ["20261128_120000"]
 
     sub_b = admin_client.get("/api/files/exports?path=20261128_120000")

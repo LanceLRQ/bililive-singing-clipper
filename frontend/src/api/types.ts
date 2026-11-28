@@ -16,6 +16,8 @@ export interface SettingsData {
   export_conflict_policy: "rename" | "overwrite" | "skip";
   ai_model_profile: "smad_plus_ast_selective" | "smad_only" | "smad_plus_ast_full";
   ai_device_preference: "auto" | "cuda" | "cpu";
+  auto_clip_min_duration_sec: number;
+  auto_clip_max_duration_sec: number;
 }
 
 export interface ValidateDirResponse {

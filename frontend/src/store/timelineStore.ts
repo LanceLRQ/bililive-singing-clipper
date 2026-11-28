@@ -73,12 +73,12 @@ interface TimelineState {
   pushSnapshot: (snapshot?: EditableSegment[]) => void;
   previewUpdate: (key: string, patch: Partial<EditableSegment>) => void;
   commitUpdate: (key: string, patch: Partial<EditableSegment>) => void;
-  addSegment: (startMs: number, endMs: number, label?: string) => EditableSegment;
+  addSegment: (startMs: number, endMs: number, title?: string) => EditableSegment;
+  duplicateSegment: (key: string) => EditableSegment | null;
   deleteSegment: (key: string) => void;
+  clearAllSegments: () => void;
   mergeSelected: () => boolean;
   splitAt: (key: string, splitAtMs: number) => boolean;
-  toggleConfirm: (key: string) => void;
-  toggleFalsePositive: (key: string) => void;
   undo: () => void;
   redo: () => void;
   toSavePayload: () => EditSegmentInput[];
@@ -130,17 +130,15 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
 
   stepSelection: (delta) => {
     const { items, activeKey } = get();
-    const visible = items.filter((i) => !i.is_false_positive);
-    const pool = visible.length > 0 ? visible : items;
-    if (pool.length === 0) return null;
-    const curIdx = pool.findIndex((i) => i.clientKey === activeKey);
+    if (items.length === 0) return null;
+    const curIdx = items.findIndex((i) => i.clientKey === activeKey);
     let nextIdx = 0;
     if (curIdx >= 0) {
-      nextIdx = (curIdx + delta + pool.length) % pool.length;
+      nextIdx = (curIdx + delta + items.length) % items.length;
     } else if (delta < 0) {
-      nextIdx = pool.length - 1;
+      nextIdx = items.length - 1;
     }
-    const target = pool[nextIdx];
+    const target = items[nextIdx];
     set({ activeKey: target.clientKey, selectedKeys: [target.clientKey] });
     return target;
   },
@@ -148,7 +146,11 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
   pushSnapshot: (snapshot) => {
     const base = cloneList(snapshot ?? get().items);
     const past = [...get().past, base].slice(-MAX_HISTORY);
-    set({ past, future: [] });
+    set((state) => ({
+      items: normalizeAndSort(state.items),
+      past,
+      future: [],
+    }));
   },
 
   previewUpdate: (key, patch) => {
@@ -179,23 +181,52 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
     }));
   },
 
-  addSegment: (startMs, endMs, label = "singing") => {
+  addSegment: (startMs, endMs, title) => {
     const prev = cloneList(get().items);
     const safeStart = Math.max(0, Math.round(startMs));
     const safeEnd = Math.max(safeStart + 1000, Math.round(endMs));
+    const safeTitle = title?.trim() || `片段 ${prev.length + 1}`;
     const created: EditableSegment = {
       clientKey: nextClientKey(),
       id: null,
       source_detection_id: null,
       sort_order: prev.length + 1,
-      title: `手动片段 ${prev.length + 1}`,
+      title: safeTitle,
       start_ms: safeStart,
       end_ms: safeEnd,
-      label,
+      label: "singing",
       is_manually_modified: true,
       is_confirmed: false,
       is_false_positive: false,
       notes: null,
+      is_exported: false,
+      export_count: 0,
+    };
+    const next = normalizeAndSort([...prev, created]);
+    set((state) => ({
+      items: next,
+      past: [...state.past, prev].slice(-MAX_HISTORY),
+      future: [],
+      activeKey: created.clientKey,
+      selectedKeys: [created.clientKey],
+      dirty: true,
+    }));
+    return created;
+  },
+
+  duplicateSegment: (key) => {
+    const { items } = get();
+    const target = items.find((i) => i.clientKey === key);
+    if (!target) return null;
+    const prev = cloneList(items);
+    const created: EditableSegment = {
+      ...target,
+      clientKey: nextClientKey(),
+      id: null,
+      title: `片段 ${prev.length + 1}`,
+      is_manually_modified: true,
+      is_confirmed: false,
+      is_false_positive: false,
       is_exported: false,
       export_count: 0,
     };
@@ -221,6 +252,20 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
       future: [],
       activeKey: state.activeKey === key ? nextActive : state.activeKey,
       selectedKeys: state.selectedKeys.filter((k) => k !== key),
+      dirty: true,
+    }));
+  },
+
+  clearAllSegments: () => {
+    const { items } = get();
+    if (items.length === 0) return;
+    const prev = cloneList(items);
+    set((state) => ({
+      items: [],
+      past: [...state.past, prev].slice(-MAX_HISTORY),
+      future: [],
+      activeKey: null,
+      selectedKeys: [],
       dirty: true,
     }));
   },
@@ -297,44 +342,6 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
     return true;
   },
 
-  toggleConfirm: (key) => {
-    const prev = cloneList(get().items);
-    const next = prev.map((item) =>
-      item.clientKey === key
-        ? {
-            ...item,
-            is_confirmed: !item.is_confirmed,
-            is_false_positive: !item.is_confirmed ? false : item.is_false_positive,
-          }
-        : item
-    );
-    set((state) => ({
-      items: next,
-      past: [...state.past, prev].slice(-MAX_HISTORY),
-      future: [],
-      dirty: true,
-    }));
-  },
-
-  toggleFalsePositive: (key) => {
-    const prev = cloneList(get().items);
-    const next = prev.map((item) =>
-      item.clientKey === key
-        ? {
-            ...item,
-            is_false_positive: !item.is_false_positive,
-            is_confirmed: !item.is_false_positive ? false : item.is_confirmed,
-          }
-        : item
-    );
-    set((state) => ({
-      items: next,
-      past: [...state.past, prev].slice(-MAX_HISTORY),
-      future: [],
-      dirty: true,
-    }));
-  },
-
   undo: () => {
     const { past, items, future } = get();
     if (past.length === 0) return;
@@ -369,7 +376,7 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
       label: item.label,
       is_manually_modified: item.is_manually_modified,
       is_confirmed: item.is_confirmed,
-      is_false_positive: item.is_false_positive,
+      is_false_positive: false,
       notes: item.notes,
     })),
 }));

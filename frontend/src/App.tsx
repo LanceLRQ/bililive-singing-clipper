@@ -19,7 +19,7 @@ function ProtectedShell() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#0b0d12] text-sm text-slate-400">
+      <div className="min-h-screen flex items-center justify-center bg-[var(--ground)] text-sm text-[var(--muted)]">
         正在验证会话...
       </div>
     );

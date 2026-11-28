@@ -41,47 +41,47 @@ export const PROJECT_STATUS_META: Record<
 > = {
   unanalyzed: {
     label: "未分析",
-    badgeClass: "bg-slate-800 text-slate-300 border-slate-700",
+    badgeClass: "bg-[#1b1b1f] text-[#b0b0b6] border-[#2d2d34]",
   },
   queued_analysis: {
     label: "等待分析",
-    badgeClass: "bg-sky-950/70 text-sky-300 border-sky-800/70",
+    badgeClass: "bg-[#132230] text-[#7ec2f5] border-[#223e57]",
   },
   analyzing: {
     label: "分析中",
-    badgeClass: "bg-blue-950/70 text-blue-300 border-blue-700/70",
+    badgeClass: "bg-[#2b2212] text-[#ebb44c] border-[#4c3c1d]",
   },
   analyzed: {
     label: "分析完成",
-    badgeClass: "bg-emerald-950/70 text-emerald-300 border-emerald-800/70",
+    badgeClass: "bg-[#14261c] text-[#57d18c] border-[#214230]",
   },
   analysis_failed: {
     label: "分析失败",
-    badgeClass: "bg-rose-950/70 text-rose-300 border-rose-800/70",
+    badgeClass: "bg-[#29161b] text-[#f06e84] border-[#4a232d]",
   },
   pending_review: {
     label: "待人工复核",
-    badgeClass: "bg-amber-950/70 text-amber-300 border-amber-700/70",
+    badgeClass: "bg-[#2b2212] text-[#ebb44c] border-[#4c3c1d]",
   },
   confirmed: {
     label: "已确认切片区间",
-    badgeClass: "bg-teal-950/70 text-teal-300 border-teal-700/70",
+    badgeClass: "bg-[#132826] text-[#4ecdc4] border-[#204542]",
   },
   queued_export: {
     label: "等待导出",
-    badgeClass: "bg-indigo-950/70 text-indigo-300 border-indigo-700/70",
+    badgeClass: "bg-[#132230] text-[#7ec2f5] border-[#223e57]",
   },
   exporting: {
     label: "导出中",
-    badgeClass: "bg-violet-950/70 text-violet-300 border-violet-700/70",
+    badgeClass: "bg-[#2b2212] text-[#ebb44c] border-[#4c3c1d]",
   },
   exported: {
     label: "导出完成",
-    badgeClass: "bg-emerald-950/90 text-emerald-200 border-emerald-600/80",
+    badgeClass: "bg-[#14261c] text-[#57d18c] border-[#214230]",
   },
   export_failed: {
     label: "导出失败",
-    badgeClass: "bg-rose-950/90 text-rose-200 border-rose-700/80",
+    badgeClass: "bg-[#29161b] text-[#f06e84] border-[#4a232d]",
   },
 };
 
@@ -91,28 +91,28 @@ export const SEGMENT_LABEL_META: Record<
 > = {
   singing: {
     label: "唱歌",
-    color: "#f59e0b",
-    badgeClass: "bg-amber-500/20 text-amber-300 border-amber-500/40",
+    color: "#e8a23b",
+    badgeClass: "bg-[#2b2212] text-[#ebb44c] border-[#4c3c1d]",
   },
   singing_acapella: {
     label: "清唱",
-    color: "#14b8a6",
-    badgeClass: "bg-teal-500/20 text-teal-300 border-teal-500/40",
-  },
-  speech: {
-    label: "说话",
-    color: "#64748b",
-    badgeClass: "bg-slate-700/40 text-slate-300 border-slate-600/60",
+    color: "#2fa8a0",
+    badgeClass: "bg-[#132826] text-[#4ecdc4] border-[#204542]",
   },
   instrumental: {
     label: "伴奏",
-    color: "#6366f1",
-    badgeClass: "bg-indigo-500/20 text-indigo-300 border-indigo-500/40",
+    color: "#5ea8dc",
+    badgeClass: "bg-[#132230] text-[#7ec2f5] border-[#223e57]",
+  },
+  speech: {
+    label: "说话",
+    color: "#767680",
+    badgeClass: "bg-[#1b1b1f] text-[#b0b0b6] border-[#2d2d34]",
   },
   unknown: {
     label: "待复核",
-    color: "#eab308",
-    badgeClass: "bg-yellow-500/20 text-yellow-200 border-yellow-500/40",
+    color: "#d9a441",
+    badgeClass: "bg-[#2b2212] text-[#ebb44c] border-[#4c3c1d]",
   },
 };
 

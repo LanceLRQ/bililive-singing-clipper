@@ -64,19 +64,21 @@ export function ExportsPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold text-white">导出任务与目录 B</h1>
-          <p className="text-xs text-slate-400 mt-0.5">
-            管理经人工确认创建的 FFmpeg 切片队列，并浏览目录 B 中按时间命名的导出结果。
+          <h1 className="text-xl font-semibold tracking-tight text-white">切片目录</h1>
+          <p className="text-[13px] text-[var(--faint)] mt-0.5">
+            管理经人工确认的 FFmpeg 切片队列，并浏览按时间命名的导出结果。
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          <div className="inline-flex rounded border border-[#2a3145] bg-[#13161f] p-0.5">
+        <div className="flex items-center gap-2 text-[13px]">
+          <div className="inline-flex rounded-md border border-[var(--border)] bg-[var(--surface)] p-0.5">
             <button
               type="button"
               onClick={() => setTab("jobs")}
-              className={`rounded px-3 py-1 ${
-                tab === "jobs" ? "bg-amber-500 text-slate-950 font-medium" : "text-slate-300"
+              className={`h-7 rounded px-3 transition-colors tabular-nums ${
+                tab === "jobs"
+                  ? "bg-[var(--active)] text-white font-medium"
+                  : "text-[var(--muted)] hover:text-white"
               }`}
             >
               导出任务 ({jobs?.length ?? 0})
@@ -84,18 +86,20 @@ export function ExportsPage() {
             <button
               type="button"
               onClick={() => setTab("files")}
-              className={`rounded px-3 py-1 ${
-                tab === "files" ? "bg-amber-500 text-slate-950 font-medium" : "text-slate-300"
+              className={`h-7 rounded px-3 transition-colors ${
+                tab === "files"
+                  ? "bg-[var(--active)] text-white font-medium"
+                  : "text-[var(--muted)] hover:text-white"
               }`}
             >
-              目录 B 文件
+              切片目录文件
             </button>
           </div>
 
           <button
             type="button"
             onClick={() => (tab === "jobs" ? refetchJobs() : refetchFiles())}
-            className="inline-flex items-center gap-1.5 rounded border border-[#2a3145] bg-[#13161f] px-3 py-1.5 text-slate-200 hover:bg-[#1c2231]"
+            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--control)] bg-[var(--surface)] px-3 text-[var(--text)] hover:bg-[var(--raised)]"
           >
             <RefreshCw className="h-3.5 w-3.5" /> 刷新
           </button>
@@ -105,24 +109,26 @@ export function ExportsPage() {
       {tab === "jobs" ? (
         <div className="space-y-3">
           {jobsLoading ? (
-            <div className="p-6 text-sm text-slate-400">加载导出任务...</div>
+            <div className="p-6 text-sm text-[var(--faint)]">加载导出任务...</div>
           ) : !jobs || jobs.length === 0 ? (
-            <div className="rounded-lg border border-[#232838] bg-[#13161f] p-8 text-center text-sm text-slate-400">
-              暂无导出任务。请在项目详情页确认切片区间后点击「确认并导出」。
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-sm text-[var(--faint)]">
+              暂无导出任务。请在项目详情页确认剪辑区间后点击「确认并导出」。
             </div>
           ) : (
             jobs.map((job) => (
               <div
                 key={job.id}
-                className="rounded-lg border border-[#232838] bg-[#13161f] p-4 space-y-3 text-xs"
+                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3 text-[13px]"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-white">导出任务 #{job.id}</span>
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold text-white tabular-nums">
+                        导出任务 #{job.id}
+                      </span>
                       <Link
                         to={`/projects/${job.project_id ?? ""}`}
-                        className="text-amber-300 hover:underline"
+                        className="text-[var(--muted)] hover:text-white hover:underline"
                       >
                         {job.project_title}
                       </Link>
@@ -138,17 +144,19 @@ export function ExportsPage() {
                         }
                       />
                     </div>
-                    <div className="text-slate-400 font-mono">
-                      分组：{job.output_subfolder || "(根目录)"} · 模式 {job.export_mode} ({job.video_codec}/{job.audio_codec}) · 完成 {job.completed_items}/{job.total_items} · 创建于 {formatDateTime(job.created_at)}
+                    <div className="text-xs text-[var(--faint)] tabular-nums">
+                      分组：{job.output_subfolder || "(根目录)"} · 模式 {job.export_mode} (
+                      {job.video_codec}/{job.audio_codec}) · 完成 {job.completed_items}/
+                      {job.total_items} · {formatDateTime(job.created_at)}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 text-xs">
                     {(job.status === "queued" || job.status === "running") && (
                       <button
                         type="button"
                         onClick={() => cancelMutation.mutate(job.id)}
-                        className="inline-flex items-center gap-1 rounded border border-rose-700/70 px-2.5 py-1 text-rose-300 hover:bg-rose-950/60"
+                        className="h-7 inline-flex items-center gap-1 rounded border border-[#4a232d] bg-[#1c1014] px-2.5 text-[#f06e84] hover:bg-[#29161b]"
                       >
                         <XCircle className="h-3.5 w-3.5" /> 取消
                       </button>
@@ -157,7 +165,7 @@ export function ExportsPage() {
                       <button
                         type="button"
                         onClick={() => retryMutation.mutate(job.id)}
-                        className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-amber-300 hover:bg-amber-500/25"
+                        className="h-7 inline-flex items-center gap-1 rounded border border-[#4c3c1d] bg-[#2b2212] px-2.5 text-[#ebb44c] hover:bg-[#3a2d17]"
                       >
                         <RotateCw className="h-3.5 w-3.5" /> 重试失败项
                       </button>
@@ -165,23 +173,27 @@ export function ExportsPage() {
                   </div>
                 </div>
 
-                <div className="divide-y divide-[#1d2232] rounded border border-[#232838] bg-[#0b0d12]">
+                <div className="divide-y divide-[var(--rule)] rounded border border-[var(--border)] bg-[var(--ground)]">
                   {job.files.map((f) => (
                     <div
                       key={f.id}
                       className="px-3 py-2 flex flex-wrap items-center justify-between gap-2"
                     >
-                      <span className="font-mono text-slate-200 truncate">{f.relative_output_path}</span>
-                      <div className="flex items-center gap-3 tabular-nums text-slate-400">
+                      <span className="text-[var(--text)] truncate">{f.relative_output_path}</span>
+                      <div className="flex items-center gap-3 text-xs tabular-nums text-[var(--faint)]">
                         {f.duration_ms !== null && <span>{formatDuration(f.duration_ms)}</span>}
                         {f.file_size !== null && <span>{formatBytes(f.file_size)}</span>}
                         {f.verified_ok && (
-                          <span className="inline-flex items-center gap-1 text-emerald-400">
+                          <span className="inline-flex items-center gap-1 text-[var(--positive)]">
                             <CheckCircle2 className="h-3.5 w-3.5" /> 校验通过
                           </span>
                         )}
                         {f.status !== "completed" && (
-                          <span className={f.status === "failed" ? "text-rose-400" : "text-slate-300"}>
+                          <span
+                            className={
+                              f.status === "failed" ? "text-[#f06e84]" : "text-[var(--muted)]"
+                            }
+                          >
                             {f.error_message || f.status}
                           </span>
                         )}
@@ -195,26 +207,26 @@ export function ExportsPage() {
         </div>
       ) : (
         <>
-          <div className="rounded-lg border border-[#232838] bg-[#13161f] p-3 flex flex-wrap items-center gap-1.5 text-xs">
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 flex flex-wrap items-center gap-1.5 text-[13px]">
             {filesData?.parent_path !== null && filesData?.parent_path !== undefined && (
               <button
                 type="button"
                 onClick={() => enterDir(filesData.parent_path ?? "")}
-                className="inline-flex items-center gap-1 rounded border border-[#2a3145] px-2 py-1 text-slate-300 hover:bg-[#1c2231]"
+                className="h-7 inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)]"
               >
                 <ArrowUp className="h-3.5 w-3.5" /> 上级
               </button>
             )}
             {filesData?.breadcrumbs.map((crumb, idx) => (
               <span key={crumb.path} className="inline-flex items-center gap-1">
-                {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-slate-500" />}
+                {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-[var(--faint)]" />}
                 <button
                   type="button"
                   onClick={() => enterDir(crumb.path)}
-                  className={`rounded px-1.5 py-0.5 hover:bg-[#1c2231] ${
+                  className={`rounded px-2 py-1 hover:bg-[var(--raised)] ${
                     idx === filesData.breadcrumbs.length - 1
-                      ? "text-amber-300 font-medium"
-                      : "text-slate-300"
+                      ? "text-white font-medium bg-[var(--active)]"
+                      : "text-[var(--muted)]"
                   }`}
                 >
                   {crumb.name}
@@ -223,48 +235,48 @@ export function ExportsPage() {
             ))}
           </div>
 
-          <div className="rounded-lg border border-[#232838] bg-[#13161f] overflow-x-auto">
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
             {filesError ? (
-              <div className="p-6 text-sm text-rose-300">
-                {filesError instanceof ApiError ? filesError.message : "读取导出目录 B 失败。"}
+              <div className="p-6 text-sm text-[#f06e84]">
+                {filesError instanceof ApiError ? filesError.message : "读取切片目录失败。"}
               </div>
             ) : filesLoading ? (
-              <div className="p-6 text-sm text-slate-400">加载中...</div>
+              <div className="p-6 text-sm text-[var(--faint)]">加载中...</div>
             ) : !filesData || filesData.items.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-400">当前目录暂无导出切片。</div>
+              <div className="p-8 text-center text-sm text-[var(--faint)]">当前目录暂无导出切片。</div>
             ) : (
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#232838] bg-[#10131b] text-slate-400">
+              <table className="w-full text-left text-[13px]">
+                <thead className="border-b border-[var(--border)] text-xs text-[var(--faint)]">
                   <tr>
-                    <th className="px-3 py-2.5 font-medium">名称</th>
-                    <th className="px-3 py-2.5 font-medium">大小</th>
-                    <th className="px-3 py-2.5 font-medium">修改时间</th>
+                    <th className="px-3.5 py-2.5 font-normal">名称</th>
+                    <th className="px-3.5 py-2.5 font-normal text-right">大小</th>
+                    <th className="px-3.5 py-2.5 font-normal text-right">修改时间</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#1e2333]">
+                <tbody className="divide-y divide-[var(--rule)]">
                   {filesData.items.map((item) => (
-                    <tr key={item.relative_path} className="hover:bg-[#191d29]">
-                      <td className="px-3 py-2.5">
+                    <tr key={item.relative_path} className="hover:bg-[var(--raised)] transition-colors">
+                      <td className="px-3.5 py-3">
                         {item.entry_type === "dir" ? (
                           <button
                             type="button"
                             onClick={() => enterDir(item.relative_path)}
-                            className="flex items-center gap-2 text-slate-100 hover:text-amber-300 font-medium"
+                            className="flex items-center gap-2 text-white hover:text-[var(--accent)] font-medium"
                           >
-                            <Folder className="h-4 w-4 text-amber-400" />
+                            <Folder className="h-4 w-4 text-[var(--accent)]" />
                             {item.name}
                           </button>
                         ) : (
-                          <div className="flex items-center gap-2 text-slate-200">
-                            <FileVideo className="h-4 w-4 text-emerald-400" />
+                          <div className="flex items-center gap-2 text-[var(--text)]">
+                            <FileVideo className="h-4 w-4 text-[var(--positive)]" />
                             {item.name}
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-slate-300 tabular-nums">
+                      <td className="px-3.5 py-3 text-right text-[var(--muted)] tabular-nums">
                         {item.entry_type === "dir" ? "—" : formatBytes(item.size)}
                       </td>
-                      <td className="px-3 py-2.5 text-slate-400 tabular-nums">
+                      <td className="px-3.5 py-3 text-right text-[var(--faint)] tabular-nums">
                         {formatDateTime(item.mtime)}
                       </td>
                     </tr>

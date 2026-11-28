@@ -1,28 +1,52 @@
+import { useState } from "react";
 import {
   FolderOpen,
   LayoutDashboard,
   ListVideo,
   LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Scissors,
   Settings,
   Shield,
+  X,
 } from "lucide-react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import type { User } from "@/api/types";
+import { BrandMark } from "@/components/BrandMark";
+
+const SIDEBAR_STORAGE_KEY = "bsc.sidebar.collapsed";
 
 const NAV_ITEMS = [
   { to: "/", label: "概览", icon: LayoutDashboard, end: true },
-  { to: "/files", label: "录制目录 A", icon: FolderOpen },
-  { to: "/projects", label: "项目列表", icon: ListVideo },
-  { to: "/exports", label: "导出目录 B", icon: Scissors },
-  { to: "/settings", label: "系统设置", icon: Settings },
+  { to: "/files", label: "录制目录", icon: FolderOpen, end: false },
+  { to: "/projects", label: "项目列表", icon: ListVideo, end: false },
+  { to: "/exports", label: "切片目录", icon: Scissors, end: false },
+  { to: "/settings", label: "系统设置", icon: Settings, end: false },
 ];
 
 export function Layout({ user }: { user: User }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
+  const isStudioRoute = Boolean(useMatch("/projects/:projectId"));
+
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "true";
+  });
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const toggleSidebar = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next));
+      return next;
+    });
+  };
 
   const handleLogout = async () => {
     await api.logout();
@@ -30,33 +54,46 @@ export function Layout({ user }: { user: User }) {
     navigate("/login", { replace: true });
   };
 
-  return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-[#0b0d12] text-slate-100">
-      <aside className="md:w-56 md:shrink-0 border-b md:border-b-0 md:border-r border-[#232838] bg-[#10131b] flex flex-col justify-between">
-        <div>
-          <div className="px-4 py-4 border-b border-[#232838] flex items-center gap-2.5">
-            <div className="h-7 w-7 rounded bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400">
-              <Scissors className="h-4 w-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold tracking-tight truncate">
-                bililive-singing-clipper
-              </div>
-              <div className="text-[11px] text-slate-400">直播歌曲识别与切片台</div>
-            </div>
-          </div>
+  const currentNavLabel =
+    NAV_ITEMS.find((item) =>
+      item.end ? location.pathname === item.to : location.pathname.startsWith(item.to)
+    )?.label ?? "工作台";
 
-          <nav className="p-2 flex md:flex-col gap-1 overflow-x-auto">
+  return (
+    <div className="h-screen w-screen overflow-hidden flex flex-col md:flex-row bg-[var(--ground)] text-[var(--text)]">
+      {/* Mobile Folded Top Bar (< 768px) */}
+      <header className="flex md:hidden h-12 shrink-0 items-center justify-between px-4 border-b border-[var(--border)] bg-[var(--surface)]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <BrandMark />
+          <span className="text-sm font-semibold tracking-tight text-white truncate">
+            {isStudioRoute ? "工作区" : currentNavLabel}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen((v) => !v)}
+          aria-label="切换导航菜单"
+          className="h-9 w-9 inline-flex items-center justify-center rounded-md border border-[var(--border)] bg-[var(--raised)] text-[var(--text)]"
+        >
+          {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+        </button>
+      </header>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 top-12 z-40 md:hidden bg-[var(--surface)] border-t border-[var(--border)] flex flex-col justify-between p-3 overflow-y-auto">
+          <nav className="space-y-1">
             {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
               <NavLink
                 key={to}
                 to={to}
                 end={end}
+                onClick={() => setMobileMenuOpen(false)}
                 className={({ isActive }) =>
-                  `flex items-center gap-2.5 rounded-md px-3 py-2 text-sm whitespace-nowrap transition-colors ${
+                  `flex items-center gap-3 rounded-md px-3 h-11 text-sm transition-colors ${
                     isActive
-                      ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
-                      : "text-slate-300 hover:bg-[#191e2b] hover:text-white border border-transparent"
+                      ? "bg-[var(--active)] text-white font-medium"
+                      : "text-[var(--muted)] hover:bg-[var(--raised)] hover:text-white"
                   }`
                 }
               >
@@ -65,43 +102,149 @@ export function Layout({ user }: { user: User }) {
               </NavLink>
             ))}
           </nav>
-        </div>
 
-        <div className="hidden md:flex items-center justify-between px-4 py-3 border-t border-[#232838] text-xs">
-          <div className="flex items-center gap-2 min-w-0">
-            <Shield className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-            <span className="truncate font-medium text-slate-200">{user.username}</span>
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-              {user.role}
+          <div className="pt-3 border-t border-[var(--border)] flex items-center justify-between text-xs text-[var(--muted)]">
+            <span className="inline-flex items-center gap-2">
+              <Shield className="h-3.5 w-3.5" />
+              {user.username} ({user.role})
             </span>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded border border-[var(--control)] px-3 py-1.5 text-[var(--text)] hover:bg-[var(--raised)]"
+            >
+              <LogOut className="h-3.5 w-3.5" /> 退出
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            title="退出登录"
-            className="p-1.5 rounded text-slate-400 hover:text-rose-300 hover:bg-slate-800/80 transition-colors"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-          </button>
         </div>
+      )}
+
+      {/* Desktop Locked Collapsible Sidebar (>= 768px) */}
+      <aside
+        className={`hidden md:flex flex-col h-full shrink-0 border-r border-[var(--border)] bg-[var(--surface)] overflow-hidden transition-[width] duration-150 ease-out ${
+          collapsed ? "w-[56px]" : "w-[220px]"
+        }`}
+      >
+        {/* Brand + Collapse Toggle */}
+        {collapsed ? (
+          <div className="py-2.5 px-2 border-b border-[var(--border)] shrink-0 flex flex-col items-center gap-2">
+            <div title="bililive-singing-clipper" className="flex items-center justify-center">
+              <BrandMark />
+            </div>
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              title="展开侧边栏"
+              aria-label="展开侧边栏"
+              className="h-7 w-7 inline-flex items-center justify-center rounded text-[var(--faint)] hover:text-white hover:bg-[var(--raised)] transition-colors"
+            >
+              <PanelLeftOpen className="h-4 w-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="h-14 px-3.5 border-b border-[var(--border)] shrink-0 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BrandMark />
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold tracking-tight text-white truncate">
+                  bililive-singing-clipper
+                </div>
+                <div className="text-[11px] text-[var(--faint)] truncate">歌曲识别切片工作台</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              title="折叠侧边栏"
+              aria-label="折叠侧边栏"
+              className="h-7 w-7 shrink-0 inline-flex items-center justify-center rounded text-[var(--faint)] hover:text-white hover:bg-[var(--raised)] transition-colors"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Navigation Links (scrolls internally only if viewport height is tiny) */}
+        <nav className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1">
+          {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              title={collapsed ? label : undefined}
+              aria-label={label}
+              className={({ isActive }) =>
+                `flex items-center rounded-md transition-colors ${
+                  collapsed
+                    ? "justify-center h-9 w-9 mx-auto"
+                    : "gap-2.5 h-9 px-2.5 text-[13px]"
+                } ${
+                  isActive
+                    ? "bg-[var(--active)] text-white font-medium"
+                    : "text-[var(--muted)] hover:bg-[var(--raised)] hover:text-white"
+                }`
+              }
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              {!collapsed && <span className="truncate">{label}</span>}
+            </NavLink>
+          ))}
+        </nav>
+
+        {/* Pinned Bottom User Row */}
+        {collapsed ? (
+          <div className="py-2.5 border-t border-[var(--border)] shrink-0 flex flex-col items-center gap-2">
+            <div
+              title={`${user.username} (${user.role})`}
+              className="h-7 w-7 rounded-full border border-[var(--control)] bg-[var(--raised)] flex items-center justify-center text-[11px] font-medium text-[var(--text)] uppercase"
+            >
+              {user.username.slice(0, 1)}
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="退出登录"
+              aria-label="退出登录"
+              className="h-7 w-7 inline-flex items-center justify-center rounded text-[var(--faint)] hover:text-[#f06e84] hover:bg-[var(--raised)] transition-colors"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <div className="px-3 py-2.5 border-t border-[var(--border)] shrink-0 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Shield className="h-3.5 w-3.5 text-[var(--faint)] shrink-0" />
+              <span className="truncate font-medium text-[var(--text)]">{user.username}</span>
+              <span className="rounded bg-[var(--raised)] border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--faint)] shrink-0">
+                {user.role}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="退出登录"
+              aria-label="退出登录"
+              className="p-1.5 rounded text-[var(--faint)] hover:text-[#f06e84] hover:bg-[var(--raised)] transition-colors"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </aside>
 
-      <main className="flex-1 min-w-0 flex flex-col">
-        <div className="flex md:hidden items-center justify-between px-4 py-2 border-b border-[#232838] bg-[#10131b] text-xs">
-          <span className="text-slate-300">
-            {user.username} ({user.role})
-          </span>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="text-slate-400 hover:text-rose-300 flex items-center gap-1"
-          >
-            <LogOut className="h-3.5 w-3.5" /> 退出
-          </button>
-        </div>
-        <div className="flex-1 p-4 md:p-6 max-w-7xl w-full mx-auto">
-          <Outlet />
-        </div>
+      {/* Main Content Container: Studio route uses independent split scroll panes; standard routes scroll inside main */}
+      <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[var(--ground)]">
+        {isStudioRoute ? (
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <Outlet />
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <div className="p-5 md:p-6 max-w-[1360px] w-full mx-auto">
+              <Outlet />
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

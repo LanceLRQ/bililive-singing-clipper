@@ -150,26 +150,26 @@ export function FileBrowserPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold text-white">录制资源浏览器（目录 A）</h1>
-          <p className="text-xs text-slate-400 mt-0.5">
-            只读访问服务端允许目录，支持 MP4 / FLV / MKV / MOV / AVI / TS / WebM。
+          <h1 className="text-xl font-semibold tracking-tight text-white">录制目录</h1>
+          <p className="text-[13px] text-[var(--faint)] mt-0.5 tabular-nums">
+            只读访问 · 共 {data?.total ?? 0} 项 · 支持 MP4 / FLV / MKV / MOV / AVI / TS / WebM
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
           <button
             type="button"
             onClick={() => folderImportMutation.mutate(currentPath)}
             disabled={folderImportMutation.isPending}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#2c3347] bg-[#161b26] px-3 py-1.5 text-xs text-slate-200 hover:bg-[#1f2636] disabled:opacity-50"
+            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--control)] bg-[var(--raised)] px-3 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-50"
           >
-            <FolderPlus className="h-3.5 w-3.5 text-amber-400" />
-            导入当前文件夹视频
+            <FolderPlus className="h-3.5 w-3.5 text-[var(--accent)]" />
+            导入当前文件夹
           </button>
           <button
             type="button"
             onClick={() => createBatchMutation.mutate(selectedPaths)}
             disabled={selectedPaths.length === 0 || createBatchMutation.isPending}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#2c3347] bg-[#161b26] px-3 py-1.5 text-xs text-slate-200 hover:bg-[#1f2636] disabled:opacity-40"
+            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--control)] bg-[var(--raised)] px-3 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40 tabular-nums"
           >
             打开 / 创建项目 ({selectedPaths.length})
           </button>
@@ -177,7 +177,7 @@ export function FileBrowserPage() {
             type="button"
             onClick={() => batchAnalyzeMutation.mutate(selectedPaths)}
             disabled={selectedPaths.length === 0 || batchAnalyzeMutation.isPending}
-            className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-3 py-1.5 text-xs font-medium text-slate-950 hover:bg-amber-400 disabled:opacity-40"
+            className="h-8 inline-flex items-center gap-1.5 rounded-md bg-[var(--primary-bg)] px-3.5 font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)] disabled:opacity-40 tabular-nums"
           >
             <Sparkles className="h-3.5 w-3.5" />
             排队 AI 识别 ({selectedPaths.length})
@@ -186,39 +186,39 @@ export function FileBrowserPage() {
       </div>
 
       {banner && (
-        <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex items-center justify-between gap-2">
+        <div className="rounded-md border border-[#4c3c1d] bg-[#2b2212] px-3.5 py-2 text-[13px] text-[#ebb44c] flex items-center justify-between gap-2">
           <span>{banner}</span>
           <button
             type="button"
             onClick={() => setBanner(null)}
-            className="text-amber-300 hover:text-white"
+            className="text-white/80 hover:text-white shrink-0"
           >
             关闭
           </button>
         </div>
       )}
 
-      <div className="rounded-lg border border-[#232838] bg-[#13161f] p-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+      <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
           {data?.parent_path !== null && data?.parent_path !== undefined && (
             <button
               type="button"
               onClick={() => enterDir(data.parent_path ?? "")}
-              className="inline-flex items-center gap-1 rounded border border-[#2a3145] px-2 py-1 text-slate-300 hover:bg-[#1c2231]"
+              className="h-7 inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)]"
             >
               <ArrowUp className="h-3.5 w-3.5" /> 上级
             </button>
           )}
           {data?.breadcrumbs.map((crumb, idx) => (
             <span key={crumb.path} className="inline-flex items-center gap-1">
-              {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-slate-500" />}
+              {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-[var(--faint)]" />}
               <button
                 type="button"
                 onClick={() => enterDir(crumb.path)}
-                className={`rounded px-1.5 py-0.5 hover:bg-[#1c2231] ${
+                className={`rounded px-2 py-1 hover:bg-[var(--raised)] ${
                   idx === data.breadcrumbs.length - 1
-                    ? "text-amber-300 font-medium"
-                    : "text-slate-300"
+                    ? "text-white font-medium bg-[var(--active)]"
+                    : "text-[var(--muted)]"
                 }`}
               >
                 {crumb.name}
@@ -227,9 +227,9 @@ export function FileBrowserPage() {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
           <div className="relative">
-            <Search className="h-3.5 w-3.5 text-slate-500 absolute left-2.5 top-2" />
+            <Search className="h-3.5 w-3.5 text-[var(--faint)] absolute left-2.5 top-2.5" />
             <input
               type="text"
               value={search}
@@ -238,7 +238,8 @@ export function FileBrowserPage() {
                 setPage(1);
               }}
               placeholder="搜索文件名..."
-              className="w-44 rounded border border-[#2a3145] bg-[#0b0d12] pl-8 pr-2.5 py-1 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+              aria-label="搜索录制文件名"
+              className="h-8 w-44 rounded-md border border-[var(--control)] bg-[var(--ground)] pl-8 pr-2.5 text-[13px] text-white placeholder-[#8e8e95] focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
           <select
@@ -248,7 +249,8 @@ export function FileBrowserPage() {
               setSortBy(sb);
               setSortOrder(so);
             }}
-            className="rounded border border-[#2a3145] bg-[#0b0d12] px-2 py-1 text-slate-200"
+            aria-label="排序方式"
+            className="h-8 rounded-md border border-[var(--control)] bg-[var(--ground)] px-2.5 text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
           >
             <option value="name:asc">名称 ↑</option>
             <option value="name:desc">名称 ↓</option>
@@ -257,7 +259,7 @@ export function FileBrowserPage() {
             <option value="size:desc">文件大小 ↓</option>
             <option value="size:asc">文件大小 ↑</option>
           </select>
-          <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer select-none">
+          <label className="inline-flex items-center gap-1.5 text-[var(--muted)] cursor-pointer select-none px-1">
             <input
               type="checkbox"
               checked={onlySupported}
@@ -265,172 +267,249 @@ export function FileBrowserPage() {
                 setOnlySupported(e.target.checked);
                 setPage(1);
               }}
-              className="accent-amber-500"
+              className="accent-[#e8a23b]"
             />
             仅显示视频
           </label>
           <button
             type="button"
             onClick={() => refetch()}
-            className="rounded border border-[#2a3145] p-1 text-slate-300 hover:bg-[#1c2231]"
+            className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-[var(--control)] bg-[var(--raised)] text-[var(--text)] hover:bg-[var(--active)]"
             title="刷新目录"
+            aria-label="刷新目录"
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      <div className="rounded-lg border border-[#232838] bg-[#13161f] overflow-x-auto">
+      <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
         {error ? (
-          <div className="p-6 text-sm text-rose-300">
+          <div className="p-6 text-sm text-[#f06e84]">
             {error instanceof ApiError
               ? error.message
-              : "读取录制目录失败，请确认管理员已在设置页面配置有效目录 A。"}
+              : "读取录制目录失败，请确认管理员已在设置页面配置有效录制目录。"}
           </div>
         ) : isLoading ? (
-          <div className="p-6 text-sm text-slate-400">正在读取服务端目录...</div>
+          <div className="p-6 text-sm text-[var(--faint)]">正在读取服务端目录...</div>
         ) : !data || data.items.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-400">当前目录暂无匹配文件。</div>
+          <div className="p-8 text-center text-sm text-[var(--faint)]">当前目录暂无匹配文件。</div>
         ) : (
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-[#232838] bg-[#10131b] text-slate-400">
-              <tr>
-                <th className="w-10 px-3 py-2.5">
-                  <input
-                    type="checkbox"
-                    checked={
-                      videoItems.length > 0 &&
-                      videoItems.every((i) => selectedPaths.includes(i.relative_path))
-                    }
-                    onChange={toggleSelectAllVisible}
-                    className="accent-amber-500"
-                  />
-                </th>
-                <th className="px-3 py-2.5 font-medium">名称</th>
-                <th className="px-3 py-2.5 font-medium">规格 / 时长</th>
-                <th className="px-3 py-2.5 font-medium">大小</th>
-                <th className="px-3 py-2.5 font-medium">修改时间</th>
-                <th className="px-3 py-2.5 font-medium">状态</th>
-                <th className="px-3 py-2.5 font-medium text-right">操作</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1e2333]">
+          <>
+            {/* Desktop table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-[13px]">
+                <thead className="border-b border-[var(--border)] text-xs text-[var(--faint)]">
+                  <tr>
+                    <th className="w-10 px-3 py-2.5">
+                      <input
+                        type="checkbox"
+                        checked={
+                          videoItems.length > 0 &&
+                          videoItems.every((i) => selectedPaths.includes(i.relative_path))
+                        }
+                        onChange={toggleSelectAllVisible}
+                        aria-label="全选当前页视频"
+                        className="accent-[#e8a23b]"
+                      />
+                    </th>
+                    <th className="px-3 py-2.5 font-normal">名称</th>
+                    <th className="px-3 py-2.5 font-normal">规格 / 时长</th>
+                    <th className="px-3 py-2.5 font-normal text-right">大小</th>
+                    <th className="px-3 py-2.5 font-normal text-right">修改时间</th>
+                    <th className="px-3 py-2.5 font-normal">状态</th>
+                    <th className="px-3 py-2.5 font-normal text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--rule)]">
+                  {data.items.map((item) => {
+                    const isDir = item.entry_type === "dir";
+                    const checked = selectedPaths.includes(item.relative_path);
+                    return (
+                      <tr
+                        key={item.relative_path}
+                        className="hover:bg-[var(--raised)] transition-colors"
+                      >
+                        <td className="px-3 py-3">
+                          {!isDir && item.is_supported_media && (
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleSelect(item.relative_path)}
+                              aria-label={`选择 ${item.name}`}
+                              className="accent-[#e8a23b]"
+                            />
+                          )}
+                        </td>
+                        <td className="px-3 py-3 max-w-sm">
+                          {isDir ? (
+                            <button
+                              type="button"
+                              onClick={() => enterDir(item.relative_path)}
+                              className="flex items-center gap-2 text-white hover:text-[var(--accent)] font-medium text-left"
+                            >
+                              <Folder className="h-4 w-4 text-[var(--accent)] shrink-0" />
+                              <span className="truncate">{item.name}</span>
+                            </button>
+                          ) : (
+                            <div className="flex items-center gap-2 text-[var(--text)] min-w-0">
+                              <FileVideo className="h-4 w-4 text-[#5ea8dc] shrink-0" />
+                              <span className="truncate">{item.name}</span>
+                              {item.extension && (
+                                <span className="rounded bg-[var(--raised)] border border-[var(--border)] px-1.5 py-0.5 text-[11px] uppercase text-[var(--faint)] shrink-0">
+                                  {item.extension}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 text-[var(--faint)] tabular-nums whitespace-nowrap">
+                          {isDir
+                            ? "文件夹"
+                            : item.duration_ms !== null
+                              ? `${formatDuration(item.duration_ms)} · ${
+                                  item.width && item.height ? `${item.width}x${item.height}` : "-"
+                                } · ${item.video_codec ?? "-"}`
+                              : "未探测"}
+                        </td>
+                        <td className="px-3 py-3 text-right text-[var(--muted)] tabular-nums whitespace-nowrap">
+                          {isDir ? "—" : formatBytes(item.size)}
+                        </td>
+                        <td className="px-3 py-3 text-right text-[var(--faint)] tabular-nums whitespace-nowrap">
+                          {formatDateTime(item.mtime)}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          {!isDir && <StatusBadge status={item.project_status} />}
+                        </td>
+                        <td className="px-3 py-3 text-right whitespace-nowrap space-x-2">
+                          {!isDir && item.is_supported_media && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => probeMutation.mutate(item.relative_path)}
+                                disabled={probeMutation.isPending}
+                                className="rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-white hover:bg-[var(--raised)]"
+                              >
+                                读取信息
+                              </button>
+                              {item.project_id ? (
+                                <Link
+                                  to={`/projects/${item.project_id}`}
+                                  className="inline-block rounded border border-[var(--control)] bg-[var(--raised)] px-2.5 py-1 text-xs text-white hover:bg-[var(--active)]"
+                                >
+                                  打开项目
+                                </Link>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => createBatchMutation.mutate([item.relative_path])}
+                                  className="rounded bg-[var(--primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)]"
+                                >
+                                  建档
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile two-line compact list */}
+            <div className="md:hidden divide-y divide-[var(--rule)]">
               {data.items.map((item) => {
                 const isDir = item.entry_type === "dir";
                 const checked = selectedPaths.includes(item.relative_path);
                 return (
-                  <tr
-                    key={item.relative_path}
-                    className="hover:bg-[#191d29] transition-colors"
-                  >
-                    <td className="px-3 py-2.5">
+                  <div key={item.relative_path} className="px-3.5 py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       {!isDir && item.is_supported_media && (
                         <input
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleSelect(item.relative_path)}
-                          className="accent-amber-500"
+                          aria-label={`选择 ${item.name}`}
+                          className="accent-[#e8a23b] shrink-0"
                         />
                       )}
-                    </td>
-                    <td className="px-3 py-2.5 max-w-sm">
                       {isDir ? (
                         <button
                           type="button"
                           onClick={() => enterDir(item.relative_path)}
-                          className="flex items-center gap-2 text-slate-100 hover:text-amber-300 font-medium text-left"
+                          className="min-w-0 text-left flex-1"
                         >
-                          <Folder className="h-4 w-4 text-amber-400 shrink-0" />
-                          <span className="truncate">{item.name}</span>
+                          <div className="flex items-center gap-2 text-[14px] font-medium text-white">
+                            <Folder className="h-4 w-4 text-[var(--accent)] shrink-0" />
+                            <span className="truncate">{item.name}</span>
+                          </div>
+                          <div className="text-xs text-[var(--faint)] mt-0.5 tabular-nums pl-6">
+                            文件夹 · {formatDateTime(item.mtime)}
+                          </div>
                         </button>
                       ) : (
-                        <div className="flex items-center gap-2 text-slate-200">
-                          <FileVideo className="h-4 w-4 text-sky-400 shrink-0" />
-                          <span className="truncate">{item.name}</span>
-                          {item.extension && (
-                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase text-slate-400">
-                              {item.extension}
-                            </span>
-                          )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 text-[14px] text-white">
+                            <FileVideo className="h-4 w-4 text-[#5ea8dc] shrink-0" />
+                            <span className="truncate">{item.name}</span>
+                          </div>
+                          <div className="text-xs text-[var(--faint)] mt-0.5 tabular-nums pl-6">
+                            {formatBytes(item.size)} ·{" "}
+                            {item.duration_ms !== null ? formatDuration(item.duration_ms) : "未探测"}
+                          </div>
                         </div>
                       )}
-                    </td>
-                    <td className="px-3 py-2.5 text-slate-400 tabular-nums whitespace-nowrap">
-                      {isDir
-                        ? "文件夹"
-                        : item.duration_ms !== null
-                          ? `${formatDuration(item.duration_ms)} · ${
-                              item.width && item.height ? `${item.width}x${item.height}` : "-"
-                            } · ${item.video_codec ?? "-"}`
-                          : "未探测"}
-                    </td>
-                    <td className="px-3 py-2.5 text-slate-300 tabular-nums whitespace-nowrap">
-                      {isDir ? "—" : formatBytes(item.size)}
-                    </td>
-                    <td className="px-3 py-2.5 text-slate-400 tabular-nums whitespace-nowrap">
-                      {formatDateTime(item.mtime)}
-                    </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap">
-                      {!isDir && <StatusBadge status={item.project_status} />}
-                    </td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap space-x-2">
-                      {!isDir && item.is_supported_media && (
-                        <>
+                    </div>
+                    {!isDir && item.is_supported_media && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <StatusBadge status={item.project_status} />
+                        {item.project_id ? (
+                          <Link
+                            to={`/projects/${item.project_id}`}
+                            className="rounded border border-[var(--control)] bg-[var(--raised)] px-2.5 py-1 text-xs text-white"
+                          >
+                            打开
+                          </Link>
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => probeMutation.mutate(item.relative_path)}
-                            disabled={probeMutation.isPending}
-                            className="rounded border border-[#2c3347] px-2 py-1 text-[11px] text-slate-300 hover:bg-[#21283a]"
+                            onClick={() => createBatchMutation.mutate([item.relative_path])}
+                            className="rounded bg-[var(--primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--primary-ink)]"
                           >
-                            读取信息
+                            建档
                           </button>
-                          {item.project_id ? (
-                            <Link
-                              to={`/projects/${item.project_id}`}
-                              className="inline-block rounded bg-amber-500/20 border border-amber-500/40 px-2 py-1 text-[11px] text-amber-300 hover:bg-amber-500/30"
-                            >
-                              打开项目
-                            </Link>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => createBatchMutation.mutate([item.relative_path])}
-                              className="rounded bg-amber-500 px-2 py-1 text-[11px] font-medium text-slate-950 hover:bg-amber-400"
-                            >
-                              建档
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </td>
-                  </tr>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
+            </div>
+          </>
         )}
       </div>
 
       {totalPages > 1 && (
-        <div className="flex items-center justify-between text-xs text-slate-400">
-          <span>共 {data?.total ?? 0} 项</span>
+        <div className="flex items-center justify-between text-xs text-[var(--faint)] tabular-nums">
+          <span>
+            第 {page} / {totalPages} 页 · 共 {data?.total ?? 0} 项
+          </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="rounded border border-[#2a3145] px-2.5 py-1 disabled:opacity-40"
+              className="h-7 rounded border border-[var(--control)] px-2.5 text-[var(--text)] disabled:opacity-40"
             >
               上一页
             </button>
-            <span className="tabular-nums">
-              {page} / {totalPages}
-            </span>
             <button
               type="button"
               disabled={page >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="rounded border border-[#2a3145] px-2.5 py-1 disabled:opacity-40"
+              className="h-7 rounded border border-[var(--control)] px-2.5 text-[var(--text)] disabled:opacity-40"
             >
               下一页
             </button>

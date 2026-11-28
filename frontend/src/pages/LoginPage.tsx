@@ -1,8 +1,9 @@
 import { FormEvent, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Lock, Scissors } from "lucide-react";
+import { Lock } from "lucide-react";
 import { api, ApiError } from "@/api/client";
+import { BrandMark } from "@/components/BrandMark";
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -28,47 +29,45 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#0b0d12] px-4">
-      <div className="w-full max-w-sm rounded-lg border border-[#232838] bg-[#13161f] p-6 shadow-xl">
-        <div className="flex items-center gap-2.5 mb-6">
-          <div className="h-8 w-8 rounded bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400">
-            <Scissors className="h-4 w-4" />
-          </div>
+    <div className="min-h-screen flex items-center justify-center bg-[var(--ground)] px-4">
+      <div className="w-full max-w-sm rounded-lg border border-[var(--border)] bg-[var(--surface)] p-6">
+        <div className="flex items-center gap-3 mb-6">
+          <BrandMark />
           <div>
             <h1 className="text-base font-semibold text-white">bililive-singing-clipper</h1>
-            <p className="text-xs text-slate-400">私有直播歌曲识别与切片系统</p>
+            <p className="text-xs text-[var(--faint)]">私有直播歌曲识别与切片系统</p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">用户名</label>
+            <label className="block text-xs font-medium text-[var(--muted)] mb-1.5">用户名</label>
             <input
               type="text"
               required
               autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full rounded-md border border-[#2a3145] bg-[#0b0d12] px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+              className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-sm text-white placeholder-[#8e8e95] focus:border-[var(--accent)] focus:outline-none"
               placeholder="输入管理员或操作员账号"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">密码</label>
+            <label className="block text-xs font-medium text-[var(--muted)] mb-1.5">密码</label>
             <input
               type="password"
               required
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-md border border-[#2a3145] bg-[#0b0d12] px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+              className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-sm text-white placeholder-[#8e8e95] focus:border-[var(--accent)] focus:outline-none"
               placeholder="输入密码"
             />
           </div>
 
           {error && (
-            <div className="rounded border border-rose-800/80 bg-rose-950/60 px-3 py-2 text-xs text-rose-300">
+            <div className="rounded border border-[#4a232d] bg-[#29161b] px-3 py-2 text-xs text-[#f06e84]">
               {error}
             </div>
           )}
@@ -76,7 +75,7 @@ export function LoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-amber-500 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-amber-400 disabled:opacity-50 transition-colors"
+            className="h-9 w-full inline-flex items-center justify-center gap-2 rounded-md bg-[var(--primary-bg)] px-4 text-sm font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)] disabled:opacity-50 transition-colors"
           >
             <Lock className="h-4 w-4" />
             {loading ? "登录中..." : "登录系统"}

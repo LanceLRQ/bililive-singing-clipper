@@ -1,6 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ZoomIn, ZoomOut } from "lucide-react";
+import {
+  Copy,
+  Merge,
+  Plus,
+  Redo2,
+  Save,
+  Scissors,
+  Sparkles,
+  Trash2,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import type { DetectionSegment, WaveformData } from "@/api/types";
+import { getClipColor } from "@/lib/clipColors";
 import { formatDuration, SEGMENT_LABEL_META } from "@/lib/format";
 import { useTimelineStore, type EditableSegment } from "@/store/timelineStore";
 
@@ -9,49 +22,107 @@ interface StudioTimelineProps {
   currentTimeSec: number;
   waveform?: WaveformData;
   detections: DetectionSegment[];
+  hasCompletedAnalysis: boolean;
+  autoClipMinSec?: number;
+  autoClipMaxSec?: number;
   onSeek: (timeSec: number) => void;
   onGenerateWaveform: () => void;
   isGeneratingWaveform: boolean;
+  onAutoGenerateClips: () => void;
+  isAutoGenerating: boolean;
+  onSave: () => void;
+  isSaving: boolean;
 }
 
-interface DragState {
+interface ClipDragState {
   key: string;
   mode: "move" | "left" | "right";
   startX: number;
   origStartMs: number;
   origEndMs: number;
   snapshot: EditableSegment[];
+  moved: boolean;
 }
+
+interface BoxCreateState {
+  startX: number;
+  anchorMs: number;
+  currentMs: number;
+  moved: boolean;
+}
+
+const REFERENCE_LEGEND = [
+  { key: "singing", label: "唱歌", color: SEGMENT_LABEL_META.singing.color },
+  { key: "singing_acapella", label: "清唱", color: SEGMENT_LABEL_META.singing_acapella.color },
+  { key: "instrumental", label: "伴奏", color: SEGMENT_LABEL_META.instrumental.color },
+  { key: "speech", label: "说话", color: SEGMENT_LABEL_META.speech.color },
+];
 
 export function StudioTimeline({
   durationSec,
   currentTimeSec,
   waveform,
   detections,
+  hasCompletedAnalysis,
+  autoClipMinSec = 120,
+  autoClipMaxSec = 300,
   onSeek,
   onGenerateWaveform,
   isGeneratingWaveform,
+  onAutoGenerateClips,
+  isAutoGenerating,
+  onSave,
+  isSaving,
 }: StudioTimelineProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
+  const clipTrackRef = useRef<HTMLDivElement>(null);
   const waveCanvasRef = useRef<HTMLCanvasElement>(null);
 
   const [containerWidth, setContainerWidth] = useState(900);
-  const [dragState, setDragState] = useState<DragState | null>(null);
+  const [dragState, setDragState] = useState<ClipDragState | null>(null);
+  const [boxCreate, setBoxCreate] = useState<BoxCreateState | null>(null);
+  const [isDraggingPlayhead, setIsDraggingPlayhead] = useState(false);
+
+  const dragRef = useRef<ClipDragState | null>(null);
+  const boxRef = useRef<BoxCreateState | null>(null);
+  const itemsRef = useRef<EditableSegment[]>([]);
+  const onSeekRef = useRef(onSeek);
+  onSeekRef.current = onSeek;
 
   const {
     items,
+    past,
+    future,
     selectedKeys,
     activeKey,
+    dirty,
     zoom,
     setZoom,
     selectSegment,
     pushSnapshot,
     previewUpdate,
+    commitUpdate,
     addSegment,
+    duplicateSegment,
+    deleteSegment,
+    mergeSelected,
+    splitAt,
+    undo,
+    redo,
   } = useTimelineStore();
 
+  itemsRef.current = items;
+  const isDraggingClip = dragState !== null;
+  const isBoxCreating = boxCreate !== null;
+
+  const canEdit = durationSec > 0;
   const durationMs = Math.max(1000, Math.round(durationSec * 1000));
+  const currentMs = Math.max(0, Math.min(durationMs, Math.round(currentTimeSec * 1000)));
+  const activeSegment = items.find((i) => i.clientKey === activeKey) ?? null;
+  const activeIndex = activeSegment
+    ? items.findIndex((i) => i.clientKey === activeSegment.clientKey)
+    : -1;
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -79,7 +150,7 @@ export function StudioTimeline({
     [durationMs, timelineWidth]
   );
 
-  // Render waveform canvas inside timeline
+  // Waveform envelope rendering
   useEffect(() => {
     const canvas = waveCanvasRef.current;
     if (!canvas || !waveform || waveform.status !== "ready" || waveform.peaks.length === 0) {
@@ -87,7 +158,7 @@ export function StudioTimeline({
     }
     const dpr = window.devicePixelRatio || 1;
     const w = timelineWidth;
-    const h = 48;
+    const h = 40;
     canvas.width = Math.min(16384, Math.floor(w * dpr));
     canvas.height = Math.floor(h * dpr);
     const ctx = canvas.getContext("2d");
@@ -96,7 +167,7 @@ export function StudioTimeline({
     const scaleX = canvas.width / w;
     ctx.scale(scaleX, dpr);
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "#0b0d12";
+    ctx.fillStyle = "#09090b";
     ctx.fillRect(0, 0, w, h);
 
     const peaks = waveform.peaks;
@@ -104,7 +175,7 @@ export function StudioTimeline({
     const barW = Math.max(1, w / barCount);
     const midY = h / 2;
 
-    ctx.fillStyle = "#3b4761";
+    ctx.fillStyle = "#3e3e48";
     for (let i = 0; i < barCount; i++) {
       const s = Math.floor((i / barCount) * peaks.length);
       const e = Math.max(s + 1, Math.floor(((i + 1) / barCount) * peaks.length));
@@ -117,40 +188,127 @@ export function StudioTimeline({
     }
   }, [waveform, timelineWidth]);
 
-  // Global mouse handlers for segment edge dragging
+  // Clip block drag (move / resize left & right)
   useEffect(() => {
-    if (!dragState) return;
+    if (!isDraggingClip) return;
+
     const handleMove = (e: MouseEvent) => {
-      const dx = e.clientX - dragState.startX;
+      const currentDrag = dragRef.current;
+      if (!currentDrag) return;
+      const dx = e.clientX - currentDrag.startX;
+      if (!currentDrag.moved && Math.abs(dx) <= 3) {
+        return;
+      }
+
+      if (!currentDrag.moved) {
+        currentDrag.moved = true;
+        setDragState({ ...currentDrag });
+      }
+
       const deltaMs = Math.round((dx / timelineWidth) * durationMs);
-      if (dragState.mode === "move") {
-        const span = dragState.origEndMs - dragState.origStartMs;
-        let nextStart = Math.max(0, dragState.origStartMs + deltaMs);
+      if (currentDrag.mode === "move") {
+        const span = currentDrag.origEndMs - currentDrag.origStartMs;
+        let nextStart = Math.max(0, currentDrag.origStartMs + deltaMs);
         let nextEnd = nextStart + span;
         if (nextEnd > durationMs) {
           nextEnd = durationMs;
           nextStart = Math.max(0, nextEnd - span);
         }
-        previewUpdate(dragState.key, { start_ms: nextStart, end_ms: nextEnd });
-      } else if (dragState.mode === "left") {
-        const nextStart = Math.max(0, Math.min(dragState.origEndMs - 500, dragState.origStartMs + deltaMs));
-        previewUpdate(dragState.key, { start_ms: nextStart });
+        previewUpdate(currentDrag.key, { start_ms: nextStart, end_ms: nextEnd });
+      } else if (currentDrag.mode === "left") {
+        const nextStart = Math.max(
+          0,
+          Math.min(currentDrag.origEndMs - 1000, currentDrag.origStartMs + deltaMs)
+        );
+        previewUpdate(currentDrag.key, { start_ms: nextStart });
       } else {
-        const nextEnd = Math.min(durationMs, Math.max(dragState.origStartMs + 500, dragState.origEndMs + deltaMs));
-        previewUpdate(dragState.key, { end_ms: nextEnd });
+        const nextEnd = Math.min(
+          durationMs,
+          Math.max(currentDrag.origStartMs + 1000, currentDrag.origEndMs + deltaMs)
+        );
+        previewUpdate(currentDrag.key, { end_ms: nextEnd });
       }
     };
+
     const handleUp = () => {
-      pushSnapshot(dragState.snapshot);
+      const finished = dragRef.current;
+      if (finished?.moved) {
+        pushSnapshot(finished.snapshot);
+      } else if (finished) {
+        const clicked = itemsRef.current.find((i) => i.clientKey === finished.key);
+        if (clicked) {
+          onSeekRef.current(clicked.start_ms / 1000);
+        }
+      }
+      dragRef.current = null;
       setDragState(null);
     };
+
     window.addEventListener("mousemove", handleMove);
     window.addEventListener("mouseup", handleUp);
     return () => {
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
     };
-  }, [dragState, timelineWidth, durationMs, previewUpdate, pushSnapshot]);
+  }, [isDraggingClip, timelineWidth, durationMs, previewUpdate, pushSnapshot]);
+
+  // Empty-track drag box selection to create new clip region
+  useEffect(() => {
+    if (!isBoxCreating) return;
+
+    const handleMove = (e: MouseEvent) => {
+      const box = boxRef.current;
+      const trackEl = clipTrackRef.current;
+      if (!box || !trackEl) return;
+      const rect = trackEl.getBoundingClientRect();
+      const nextMs = pxToMs(e.clientX - rect.left);
+      const moved = box.moved || Math.abs(e.clientX - box.startX) > 6;
+      const updated = { ...box, currentMs: nextMs, moved };
+      boxRef.current = updated;
+      setBoxCreate(updated);
+    };
+
+    const handleUp = () => {
+      const box = boxRef.current;
+      boxRef.current = null;
+      setBoxCreate(null);
+      if (!box) return;
+      if (box.moved && Math.abs(box.currentMs - box.anchorMs) >= 1000) {
+        const startMs = Math.min(box.anchorMs, box.currentMs);
+        const endMs = Math.max(box.anchorMs, box.currentMs);
+        addSegment(startMs, endMs);
+      } else {
+        onSeekRef.current(box.anchorMs / 1000);
+      }
+    };
+
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("mouseup", handleUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("mouseup", handleUp);
+    };
+  }, [isBoxCreating, pxToMs, addSegment]);
+
+  // Playhead scrubbing drag
+  useEffect(() => {
+    if (!isDraggingPlayhead) return;
+
+    const handleMove = (e: MouseEvent) => {
+      const rect = trackRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      onSeek(pxToMs(e.clientX - rect.left) / 1000);
+    };
+
+    const handleUp = () => setIsDraggingPlayhead(false);
+
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("mouseup", handleUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("mouseup", handleUp);
+    };
+  }, [isDraggingPlayhead, pxToMs, onSeek]);
 
   const ticks = useMemo(() => {
     const pps = timelineWidth / Math.max(1, durationSec);
@@ -176,24 +334,40 @@ export function StudioTimeline({
     scroller.scrollLeft = Math.max(0, playheadPx - scroller.clientWidth / 2);
   };
 
+  const handleQuickAdd = () => {
+    if (!canEdit) return;
+    const defaultDur = Math.min(60_000, Math.max(10_000, Math.round((durationMs / zoom) * 0.12)));
+    const end = Math.min(durationMs, currentMs + defaultDur);
+    const start = end <= currentMs + 1000 ? Math.max(0, end - defaultDur) : currentMs;
+    if (end > start) {
+      addSegment(start, end);
+    }
+  };
+
   return (
-    <div className="rounded-lg border border-[#232838] bg-[#13161f] overflow-hidden select-none">
-      <div className="px-3 py-2 border-b border-[#232838] flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-3 text-[11px] text-slate-400">
-          <span className="font-medium text-slate-200">多轨时间轴</span>
-          <span>● 琥珀: 唱歌</span>
-          <span>● 青绿: 清唱</span>
-          <span>● 灰蓝: 说话</span>
-          <span>● 黄: 待复核</span>
-          <span className="hidden sm:inline text-slate-500">· 双击切片轨空白新增 · 拖动边界微调</span>
+    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-hidden select-none">
+      {/* Top header: Title + AI reference legend + Waveform/Zoom controls */}
+      <div className="px-3 py-2 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--faint)]">
+          <span className="text-[13px] font-medium text-[var(--text)] whitespace-nowrap">多轨时间轴</span>
+          {REFERENCE_LEGEND.map((item) => (
+            <span key={item.key} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span
+                className="inline-block h-2 w-2 rounded-full"
+                style={{ backgroundColor: item.color }}
+              />
+              {item.label}
+            </span>
+          ))}
         </div>
-        <div className="flex items-center gap-2">
+
+        <div className="flex flex-wrap items-center gap-1.5">
           {(!waveform || waveform.status !== "ready") && (
             <button
               type="button"
               onClick={onGenerateWaveform}
-              disabled={isGeneratingWaveform}
-              className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300"
+              disabled={isGeneratingWaveform || !canEdit}
+              className="h-7 whitespace-nowrap shrink-0 rounded-md border border-[#4c3c1d] bg-[#2b2212] px-2.5 text-xs text-[#ebb44c] hover:bg-[#3a2d17] disabled:opacity-40"
             >
               {isGeneratingWaveform ? "提取波形..." : "生成波形"}
             </button>
@@ -201,33 +375,49 @@ export function StudioTimeline({
           <button
             type="button"
             onClick={centerPlayhead}
-            className="rounded border border-[#2a3145] px-2 py-0.5 text-[11px] text-slate-300 hover:bg-[#1e2436]"
+            className="h-7 whitespace-nowrap shrink-0 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2.5 text-xs text-[var(--text)] hover:bg-[var(--active)]"
           >
             定位播放头
           </button>
           <button
             type="button"
             onClick={() => setZoom(zoom / 1.5)}
-            className="rounded border border-[#2a3145] p-1 text-slate-300 hover:bg-[#1e2436]"
+            disabled={zoom <= 1}
+            className="h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-md border border-[var(--control)] bg-[var(--raised)] text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-35"
             title="缩小时间轴"
+            aria-label="缩小时间轴"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="w-10 text-center font-mono text-[11px] text-slate-300 tabular-nums">
-            {zoom.toFixed(1)}x
-          </span>
+          <input
+            type="range"
+            min={1}
+            max={60}
+            step={0.5}
+            value={zoom}
+            onChange={(e) => setZoom(Number(e.target.value))}
+            className="w-16 sm:w-20 h-1 accent-[#e8a23b] cursor-pointer"
+            title="时间轴缩放"
+            aria-label="时间轴缩放"
+          />
           <button
             type="button"
             onClick={() => setZoom(zoom * 1.5)}
-            className="rounded border border-[#2a3145] p-1 text-slate-300 hover:bg-[#1e2436]"
+            disabled={zoom >= 60}
+            className="h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-md border border-[var(--control)] bg-[var(--raised)] text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-35"
             title="放大时间轴"
+            aria-label="放大时间轴"
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
+          <span className="w-10 text-right text-xs text-[var(--muted)] tabular-nums shrink-0">
+            {zoom.toFixed(1)}x
+          </span>
         </div>
       </div>
 
-      <div ref={scrollRef} className="overflow-x-auto bg-[#0b0d12]">
+      {/* Synchronized scrollable multi-track canvas */}
+      <div ref={scrollRef} className="overflow-x-auto bg-[var(--ground)]">
         <div
           ref={trackRef}
           style={{ width: `${timelineWidth}px` }}
@@ -239,176 +429,458 @@ export function StudioTimeline({
             }
           }}
         >
-          {/* Ruler track */}
+          {/* Track 1: Ruler */}
           <div
             onClick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               onSeek(pxToMs(e.clientX - rect.left) / 1000);
             }}
-            className="relative h-6 border-b border-[#232838] bg-[#10131b] cursor-pointer"
+            className="relative h-6 border-b border-[var(--border)] bg-[var(--surface)] cursor-pointer"
           >
             {ticks.map((sec) => (
               <div
                 key={sec}
                 style={{ left: `${msToPx(sec * 1000)}px` }}
-                className="absolute top-0 bottom-0 border-l border-[#2a3145] pl-1 text-[10px] font-mono text-slate-400 tabular-nums"
+                className="absolute top-0 bottom-0 border-l border-[var(--control)] pl-1.5 text-[11px] leading-6 text-[var(--faint)] tabular-nums"
               >
                 {formatDuration(sec * 1000)}
               </div>
             ))}
           </div>
 
-          {/* Waveform track */}
+          {/* Track 2: Waveform (read-only) */}
           <div
             onClick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               onSeek(pxToMs(e.clientX - rect.left) / 1000);
             }}
-            className="relative h-12 border-b border-[#1c2130] cursor-pointer"
+            className="relative h-10 border-b border-[var(--rule)] cursor-pointer"
           >
             {waveform?.status === "ready" ? (
               <canvas
                 ref={waveCanvasRef}
-                style={{ width: `${timelineWidth}px`, height: "48px" }}
+                style={{ width: `${timelineWidth}px`, height: "40px" }}
                 className="block"
               />
             ) : (
-              <div className="h-full flex items-center px-3 text-[11px] text-slate-600">
+              <div className="h-full flex items-center px-3 text-xs text-[var(--faint)]">
                 波形轨道（点击上方「生成波形」后显示声学包络）
               </div>
             )}
           </div>
 
-          {/* Layer A: Immutable AI detections */}
-          <div className="relative h-7 border-b border-[#1c2130] bg-[#0e1118]">
+          {/* Track 3: Immutable AI Detection Reference Track (dedicated top label lane + non-occluded bars below) */}
+          <div
+            onClick={(e) => {
+              if (e.target !== e.currentTarget) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              onSeek(pxToMs(e.clientX - rect.left) / 1000);
+            }}
+            className="relative h-12 border-b border-[var(--rule)] bg-[#0d0d10] cursor-pointer"
+          >
+            <div className="sticky left-2 top-1 z-10 inline-flex items-center px-1 text-[11px] leading-none text-[var(--faint)] pointer-events-none">
+              AI 参考（只读）
+            </div>
             {detections.map((det) => {
               const left = msToPx(det.start_ms);
               const w = Math.max(2, msToPx(det.end_ms) - left);
               const meta = SEGMENT_LABEL_META[det.label] ?? SEGMENT_LABEL_META.unknown;
+              const isSinging = det.label === "singing" || det.label === "singing_acapella";
+              const isInstrumental = det.label === "instrumental";
+
+              const style = isSinging
+                ? {
+                    left: `${left}px`,
+                    width: `${w}px`,
+                    backgroundColor: `${meta.color}88`,
+                    borderColor: `${meta.color}cc`,
+                  }
+                : isInstrumental
+                  ? {
+                      left: `${left}px`,
+                      width: `${w}px`,
+                      backgroundColor: `${meta.color}38`,
+                      borderColor: `${meta.color}66`,
+                    }
+                  : {
+                      left: `${left}px`,
+                      width: `${w}px`,
+                      backgroundColor: "rgba(118, 118, 128, 0.16)",
+                      borderColor: "rgba(118, 118, 128, 0.25)",
+                    };
+
               return (
                 <button
                   key={det.id}
                   type="button"
-                  title={`${meta.label} ${(det.confidence * 100).toFixed(0)}% (${formatDuration(det.start_ms)} - ${formatDuration(det.end_ms)})`}
-                  onClick={() => onSeek(det.start_ms / 1000)}
-                  style={{
-                    left: `${left}px`,
-                    width: `${w}px`,
-                    backgroundColor: `${meta.color}40`,
-                    borderColor: `${meta.color}99`,
+                  title={`AI 参考 · ${meta.label} (${formatDuration(det.start_ms)} - ${formatDuration(det.end_ms)})`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSeek(det.start_ms / 1000);
                   }}
-                  className="absolute top-1 bottom-1 rounded-sm border text-[9px] text-slate-200 truncate px-1 text-left hover:brightness-125"
+                  style={style}
+                  className={`absolute top-5 bottom-1 rounded-sm border text-[11px] truncate px-1 text-left ${
+                    isSinging
+                      ? "text-white font-medium hover:brightness-110 z-[1]"
+                      : "text-[var(--faint)] hover:brightness-125"
+                  }`}
                 >
-                  {w > 34 ? meta.label : ""}
+                  {isSinging && w > 36 ? meta.label : ""}
                 </button>
               );
             })}
           </div>
 
-          {/* Layer B: User editable clip segments */}
+          {/* Track 4: Dedicated Interactive Manual Clip Track (dedicated top label lane + clean clip lane below) */}
           <div
+            ref={clipTrackRef}
+            title="在空白处双击或拖拽框选新增剪辑区间，拖动区间主体平移或边界微调"
+            onMouseDown={(e) => {
+              if (!canEdit || e.button !== 0 || e.target !== e.currentTarget) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const anchorMs = pxToMs(e.clientX - rect.left);
+              const nextBox: BoxCreateState = {
+                startX: e.clientX,
+                anchorMs,
+                currentMs: anchorMs,
+                moved: false,
+              };
+              boxRef.current = nextBox;
+              setBoxCreate(nextBox);
+            }}
             onDoubleClick={(e) => {
-              if (e.target !== e.currentTarget) return;
+              if (!canEdit || e.target !== e.currentTarget) return;
               const rect = e.currentTarget.getBoundingClientRect();
               const clickMs = pxToMs(e.clientX - rect.left);
-              const defaultDur = Math.min(30_000, Math.max(8_000, Math.round(durationMs * 0.05)));
-              addSegment(clickMs, Math.min(durationMs, clickMs + defaultDur));
+              const defaultDur = Math.min(
+                60_000,
+                Math.max(10_000, Math.round((durationMs / zoom) * 0.12))
+              );
+              const end = Math.min(durationMs, clickMs + defaultDur);
+              const start = end <= clickMs + 1000 ? Math.max(0, end - defaultDur) : clickMs;
+              if (end > start) {
+                addSegment(start, end);
+              }
             }}
-            className="relative h-12 bg-[#0b0d12]"
+            className="relative h-[68px] border-t border-[var(--border)] bg-[#0a0a0d] cursor-crosshair"
           >
-            {items.map((seg) => {
+            <div className="sticky left-2 top-1 z-10 inline-flex items-center px-1 text-[11px] leading-none text-[#7ec2f5] pointer-events-none">
+              剪辑轨道
+            </div>
+
+            {/* Drag box-selection preview */}
+            {boxCreate?.moved && (
+              <div
+                style={{
+                  left: `${msToPx(Math.min(boxCreate.anchorMs, boxCreate.currentMs))}px`,
+                  width: `${Math.max(
+                    4,
+                    msToPx(Math.max(boxCreate.anchorMs, boxCreate.currentMs)) -
+                      msToPx(Math.min(boxCreate.anchorMs, boxCreate.currentMs))
+                  )}px`,
+                }}
+                className="pointer-events-none absolute top-5 bottom-1.5 rounded border-2 border-dashed border-[#7ec2f5] bg-[#4c9be8]/20 z-20 flex items-center justify-center"
+              >
+                <span className="rounded bg-[var(--ground)] px-1.5 py-0.5 text-[11px] text-[#7ec2f5] tabular-nums whitespace-nowrap border border-[#223e57]">
+                  {formatDuration(Math.min(boxCreate.anchorMs, boxCreate.currentMs))} –{" "}
+                  {formatDuration(Math.max(boxCreate.anchorMs, boxCreate.currentMs))}
+                </span>
+              </div>
+            )}
+
+            {/* Clip blocks */}
+            {items.map((seg, idx) => {
               const left = msToPx(seg.start_ms);
-              const w = Math.max(8, msToPx(seg.end_ms) - left);
+              const w = Math.max(12, msToPx(seg.end_ms) - left);
+              const color = getClipColor(idx);
               const isSelected = selectedKeys.includes(seg.clientKey);
               const isActive = activeKey === seg.clientKey;
-              const fp = seg.is_false_positive;
+              const isDraggingThis = dragState?.moved && dragState.key === seg.clientKey;
 
               return (
                 <div
                   key={seg.clientKey}
                   onMouseDown={(e) => {
                     e.stopPropagation();
-                    selectSegment(seg.clientKey, e.ctrlKey || e.metaKey || e.shiftKey);
-                    setDragState({
+                    if (e.button !== 0) return;
+                    const multi = e.ctrlKey || e.metaKey || e.shiftKey;
+                    selectSegment(seg.clientKey, multi);
+                    if (multi) return;
+                    const nextDrag: ClipDragState = {
                       key: seg.clientKey,
                       mode: "move",
                       startX: e.clientX,
                       origStartMs: seg.start_ms,
                       origEndMs: seg.end_ms,
                       snapshot: items,
-                    });
+                      moved: false,
+                    };
+                    dragRef.current = nextDrag;
+                    setDragState(nextDrag);
                   }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
-                      onSeek(seg.start_ms / 1000);
-                    }
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  style={{
+                    left: `${left}px`,
+                    width: `${w}px`,
+                    backgroundColor: `${color}b8`,
+                    borderColor: isActive ? "#ffffff" : color,
                   }}
-                  style={{ left: `${left}px`, width: `${w}px` }}
-                  className={`absolute top-1.5 bottom-1.5 rounded border cursor-grab active:cursor-grabbing flex items-center px-2 text-[11px] transition-colors ${
-                    fp
-                      ? "bg-slate-800/40 border-slate-700/60 text-slate-500 line-through"
-                      : isActive
-                        ? "bg-amber-500/35 border-amber-400 text-white ring-1 ring-amber-400/60"
-                        : isSelected
-                          ? "bg-sky-500/30 border-sky-400 text-sky-100"
-                          : seg.is_confirmed
-                            ? "bg-emerald-500/25 border-emerald-500/70 text-emerald-100"
-                            : "bg-amber-500/20 border-amber-500/50 text-amber-100"
+                  className={`group absolute top-5 bottom-1.5 rounded border cursor-grab active:cursor-grabbing flex items-center px-2 text-xs transition-opacity ${
+                    isActive
+                      ? "ring-1 ring-white z-10"
+                      : isSelected
+                        ? "ring-1 ring-[#7ec2f5] z-[5]"
+                        : "hover:brightness-110"
                   }`}
                 >
                   {/* Left resize handle */}
                   <div
                     onMouseDown={(e) => {
                       e.stopPropagation();
+                      if (e.button !== 0) return;
                       selectSegment(seg.clientKey, false);
-                      setDragState({
+                      const nextDrag: ClipDragState = {
                         key: seg.clientKey,
                         mode: "left",
                         startX: e.clientX,
                         origStartMs: seg.start_ms,
                         origEndMs: seg.end_ms,
                         snapshot: items,
-                      });
+                        moved: false,
+                      };
+                      dragRef.current = nextDrag;
+                      setDragState(nextDrag);
                     }}
-                    className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/50 rounded-l"
-                  />
+                    className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 rounded-l flex items-center justify-center"
+                    title="拖动微调起点"
+                  >
+                    <span className="h-4 w-0.5 rounded bg-white/70 opacity-0 group-hover:opacity-100" />
+                  </div>
 
-                  <div className="flex items-center gap-1 truncate pointer-events-none">
-                    {seg.is_confirmed && <Check className="h-3 w-3 text-emerald-300 shrink-0" />}
+                  {/* Block label */}
+                  <div className="flex items-center gap-1 truncate pointer-events-none text-white">
                     <span className="truncate font-medium">
                       {seg.sort_order}. {seg.title || "片段"}
                     </span>
                   </div>
 
+                  {/* Live tooltip while dragging */}
+                  {isDraggingThis && (
+                    <div className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 z-30 rounded bg-[var(--ground)] border border-[var(--control)] px-2 py-0.5 text-[11px] text-white tabular-nums whitespace-nowrap">
+                      {formatDuration(seg.start_ms)} - {formatDuration(seg.end_ms)} (
+                      {formatDuration(seg.end_ms - seg.start_ms)})
+                    </div>
+                  )}
+
                   {/* Right resize handle */}
                   <div
                     onMouseDown={(e) => {
                       e.stopPropagation();
+                      if (e.button !== 0) return;
                       selectSegment(seg.clientKey, false);
-                      setDragState({
+                      const nextDrag: ClipDragState = {
                         key: seg.clientKey,
                         mode: "right",
                         startX: e.clientX,
                         origStartMs: seg.start_ms,
                         origEndMs: seg.end_ms,
                         snapshot: items,
-                      });
+                        moved: false,
+                      };
+                      dragRef.current = nextDrag;
+                      setDragState(nextDrag);
                     }}
-                    className="absolute right-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/50 rounded-r"
-                  />
+                    className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 rounded-r flex items-center justify-center"
+                    title="拖动微调终点"
+                  >
+                    <span className="h-4 w-0.5 rounded bg-white/70 opacity-0 group-hover:opacity-100" />
+                  </div>
                 </div>
               );
             })}
           </div>
 
-          {/* Playhead vertical cursor */}
+          {/* Scrubbable red playhead cursor */}
           <div
             style={{ left: `${playheadPx}px` }}
-            className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-rose-400 z-20"
+            className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-[#e5566f] z-20"
           >
-            <div className="w-2.5 h-2.5 -ml-1 bg-rose-400 rotate-45 -mt-1" />
+            <button
+              type="button"
+              aria-label="拖动播放头"
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                setIsDraggingPlayhead(true);
+              }}
+              className="pointer-events-auto absolute -top-0.5 left-1/2 -translate-x-1/2 w-3 h-3 cursor-ew-resize bg-transparent"
+              title="拖动定位播放头"
+            >
+              <span
+                className="block mx-auto w-0 h-0"
+                style={{
+                  borderLeft: "5px solid transparent",
+                  borderRight: "5px solid transparent",
+                  borderTop: "7px solid #e5566f",
+                }}
+              />
+            </button>
           </div>
+        </div>
+      </div>
+
+      {/* Dedicated Clip Track Action Footer */}
+      <div className="px-3 py-2 border-t border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-[var(--faint)] shrink-0">当前选区:</span>
+          {activeSegment ? (
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="inline-block h-2.5 w-2.5 rounded-sm shrink-0"
+                style={{ backgroundColor: getClipColor(Math.max(0, activeIndex)) }}
+              />
+              <span className="font-medium text-white truncate max-w-44">
+                {activeSegment.sort_order}. {activeSegment.title}
+              </span>
+              <span className="text-[var(--muted)] tabular-nums shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onSeek(activeSegment.start_ms / 1000)}
+                  className="hover:text-white hover:underline"
+                >
+                  {formatDuration(activeSegment.start_ms)}
+                </button>
+                {" – "}
+                <button
+                  type="button"
+                  onClick={() => onSeek(activeSegment.end_ms / 1000)}
+                  className="hover:text-white hover:underline"
+                >
+                  {formatDuration(activeSegment.end_ms)}
+                </button>
+                <span className="ml-1 text-[var(--faint)]">
+                  ({formatDuration(activeSegment.end_ms - activeSegment.start_ms)})
+                </span>
+              </span>
+            </div>
+          ) : (
+            <span className="text-[var(--faint)] truncate">
+              在剪辑轨道双击或拖拽空白处创建剪辑区间
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={!activeSegment || currentMs >= activeSegment.end_ms - 1000}
+            onClick={() => activeSegment && commitUpdate(activeSegment.clientKey, { start_ms: currentMs })}
+            className="h-7 whitespace-nowrap rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
+            title="将播放头位置设为起点 (I)"
+          >
+            设为起点 (I)
+          </button>
+          <button
+            type="button"
+            disabled={!activeSegment || currentMs <= activeSegment.start_ms + 1000}
+            onClick={() => activeSegment && commitUpdate(activeSegment.clientKey, { end_ms: currentMs })}
+            className="h-7 whitespace-nowrap rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
+            title="将播放头位置设为终点 (O)"
+          >
+            设为终点 (O)
+          </button>
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={handleQuickAdd}
+            className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
+          >
+            <Plus className="h-3.5 w-3.5" /> 新增
+          </button>
+          <button
+            type="button"
+            disabled={!activeSegment}
+            onClick={() => activeSegment && duplicateSegment(activeSegment.clientKey)}
+            className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
+          >
+            <Copy className="h-3.5 w-3.5" /> 复制
+          </button>
+          <button
+            type="button"
+            disabled={!activeSegment}
+            onClick={() => activeSegment && splitAt(activeSegment.clientKey, currentMs)}
+            className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
+            title="在播放头位置拆分当前区间 (S)"
+          >
+            <Scissors className="h-3.5 w-3.5" /> 拆分 (S)
+          </button>
+          <button
+            type="button"
+            disabled={selectedKeys.length < 2}
+            onClick={() => mergeSelected()}
+            className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
+            title="按 Ctrl/Cmd 多选多个区间后合并 (M)"
+          >
+            <Merge className="h-3.5 w-3.5" /> 合并 ({selectedKeys.length})
+          </button>
+          <button
+            type="button"
+            disabled={!activeSegment}
+            onClick={() => activeSegment && deleteSegment(activeSegment.clientKey)}
+            className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[#4a232d] bg-[#1c1014] px-2 text-[#f06e84] hover:bg-[#29161b] disabled:opacity-40"
+            title="删除当前区间 (Delete)"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> 删除
+          </button>
+
+          <div className="mx-0.5 h-4 w-px bg-[var(--border)]" />
+
+          <button
+            type="button"
+            disabled={!hasCompletedAnalysis || isAutoGenerating}
+            onClick={onAutoGenerateClips}
+            className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[#4c3c1d] bg-[#2b2212] px-2.5 text-[#ebb44c] hover:bg-[#3a2d17] disabled:opacity-40"
+            title={`根据 AI 识别出的密集唱歌区（${autoClipMinSec}–${autoClipMaxSec} 秒）自动创建剪辑区间`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {isAutoGenerating
+              ? "生成中..."
+              : `AI 自动生成 (${autoClipMinSec}-${autoClipMaxSec}s)`}
+          </button>
+
+          <button
+            type="button"
+            disabled={past.length === 0}
+            onClick={undo}
+            title="撤销 (Ctrl/Cmd+Z)"
+            aria-label="撤销"
+            className="h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-md border border-[var(--control)] bg-[var(--raised)] text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-35"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={future.length === 0}
+            onClick={redo}
+            title="重做 (Ctrl/Cmd+Shift+Z)"
+            aria-label="重做"
+            className="h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-md border border-[var(--control)] bg-[var(--raised)] text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-35"
+          >
+            <Redo2 className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={!dirty || isSaving}
+            onClick={onSave}
+            className={`h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md px-2.5 font-medium transition-colors ${
+              dirty
+                ? "bg-[var(--primary-bg)] text-[var(--primary-ink)] hover:bg-[var(--primary-hover)]"
+                : "border border-[var(--border)] bg-[var(--surface)] text-[var(--faint)]"
+            } disabled:opacity-50`}
+          >
+            <Save className="h-3.5 w-3.5" />
+            {isSaving ? "保存中..." : dirty ? "保存剪辑*" : "已保存"}
+          </button>
         </div>
       </div>
     </div>

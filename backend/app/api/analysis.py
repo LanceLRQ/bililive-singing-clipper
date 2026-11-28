@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -11,12 +11,14 @@ from app.schemas import (
     AnalysisRunOut,
     BatchAnalyzeRequest,
     DetectionSegmentOut,
+    RestoreEditsRequest,
     StartAnalysisRequest,
     StartAnalysisResponse,
     TaskLogOut,
 )
 from app.services.analysis_service import (
     compare_analysis_runs,
+    resolve_auto_clip_bounds,
     restore_edits_from_run,
     start_project_analysis,
     to_analysis_run_out,
@@ -152,14 +154,39 @@ def get_run_detection_segments(
 def restore_edits(
     project_id: int,
     run_id: int,
+    payload: RestoreEditsRequest | None = Body(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
+    min_req = payload.min_duration_sec if payload else None
+    max_req = payload.max_duration_sec if payload else None
     try:
-        restored_count = restore_edits_from_run(db, project_id, run_id, current_user.id)
+        used_min, used_max = resolve_auto_clip_bounds(
+            db, settings, min_duration_sec=min_req, max_duration_sec=max_req
+        )
+        restored_count = restore_edits_from_run(
+            db,
+            project_id,
+            run_id,
+            current_user.id,
+            settings=settings,
+            min_duration_sec=used_min,
+            max_duration_sec=used_max,
+        )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    return {"restored_count": restored_count}
+        msg = str(exc)
+        code = (
+            status.HTTP_400_BAD_REQUEST
+            if "时长" in msg
+            else status.HTTP_404_NOT_FOUND
+        )
+        raise HTTPException(status_code=code, detail=msg) from exc
+    return {
+        "restored_count": restored_count,
+        "min_duration_sec": used_min,
+        "max_duration_sec": used_max,
+    }
 
 
 @router.post("/{project_id}/analysis-runs/{run_id}/cancel")

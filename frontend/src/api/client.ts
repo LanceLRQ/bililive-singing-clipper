@@ -221,10 +221,21 @@ export const api = {
       `/api/projects/${projectId}/analysis-runs/compare?${qs.toString()}`
     );
   },
-  restoreEditsFromRun(projectId: number, runId: number) {
-    return request<{ restored_count: number }>(
+  restoreEditsFromRun(
+    projectId: number,
+    runId: number,
+    options?: { min_duration_sec?: number; max_duration_sec?: number }
+  ) {
+    return request<{
+      restored_count: number;
+      min_duration_sec?: number;
+      max_duration_sec?: number;
+    }>(
       `/api/projects/${projectId}/analysis-runs/${runId}/restore-edits`,
-      { method: "POST" }
+      {
+        method: "POST",
+        body: options ? JSON.stringify(options) : undefined,
+      }
     );
   },
   cancelAnalysisRun(projectId: number, runId: number) {

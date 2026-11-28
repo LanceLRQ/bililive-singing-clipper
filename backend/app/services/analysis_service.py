@@ -8,6 +8,7 @@ from app.ai.pipeline import (
     AnalysisCancelledError,
     run_chunked_analysis,
 )
+from app.ai.postprocess import build_dense_singing_clusters
 from app.config import Settings
 from app.db.models import (
     AnalysisRun,
@@ -28,11 +29,6 @@ from app.schemas import (
 from app.security.path_guard import resolve_subpath
 from app.services.media_probe import compute_sampled_hash, publish_ai_worker_telemetry
 from app.services.settings_service import get_app_settings, get_validated_recording_dir
-
-CANDIDATE_LABELS = {
-    SegmentLabel.SINGING.value,
-    SegmentLabel.SINGING_ACAPELLA.value,
-}
 
 
 def to_analysis_run_out(run: AnalysisRun) -> AnalysisRunOut:
@@ -92,43 +88,68 @@ def check_source_cache_freshness(
     return project.cache_stale_reason is None
 
 
+def resolve_auto_clip_bounds(
+    db: Session,
+    settings: Settings | None,
+    min_duration_sec: int | None = None,
+    max_duration_sec: int | None = None,
+) -> tuple[int, int]:
+    """Resolve `(min_duration_sec, max_duration_sec)` from overrides or persisted settings."""
+    if settings is not None:
+        app_cfg = get_app_settings(db, settings)
+        default_min = int(
+            app_cfg.get("auto_clip_min_duration_sec", settings.auto_clip_min_duration_sec)
+        )
+        default_max = int(
+            app_cfg.get("auto_clip_max_duration_sec", settings.auto_clip_max_duration_sec)
+        )
+    else:
+        default_min = 120
+        default_max = 300
+    min_sec = int(min_duration_sec if min_duration_sec is not None else default_min)
+    max_sec = int(max_duration_sec if max_duration_sec is not None else default_max)
+    if max_sec < min_sec:
+        raise ValueError("自动剪辑最大时长不能小于最小时长")
+    return min_sec, max_sec
+
+
 def _populate_edit_segments_from_detections(
     db: Session,
     project: Project,
     detections: list[DetectionSegment],
     user_id: int | None = None,
+    *,
+    min_duration_sec: int = 120,
+    max_duration_sec: int = 300,
 ) -> int:
-    """Populate Layer B edit segments from Layer A detections without modifying Layer A."""
-    created = 0
-    order = 0
-    for det in detections:
-        dur_ms = det.end_ms - det.start_ms
-        is_candidate = det.label in CANDIDATE_LABELS or (
-            det.label == SegmentLabel.UNKNOWN.value and det.needs_review and dur_ms >= 8000
-        )
-        if not is_candidate:
-            continue
-        order += 1
-        prefix = "清唱候选" if det.label == SegmentLabel.SINGING_ACAPELLA.value else (
-            "待复核片段" if det.label == SegmentLabel.UNKNOWN.value else "歌曲片段"
+    """Populate Layer B clip regions from dense singing clusters in Layer A detections."""
+    clusters = build_dense_singing_clusters(
+        detections,
+        min_cluster_span_ms=min_duration_sec * 1000,
+        max_cluster_span_ms=max_duration_sec * 1000,
+    )
+    for order, cluster in enumerate(clusters, start=1):
+        prefix = (
+            "清唱片段"
+            if cluster.label == SegmentLabel.SINGING_ACAPELLA.value
+            else "歌曲片段"
         )
         db.add(
             EditSegment(
                 project_id=project.id,
-                source_detection_id=det.id,
+                source_detection_id=cluster.anchor_detection_id,
                 sort_order=order,
                 title=f"{prefix} {order:02d}",
-                start_ms=det.start_ms,
-                end_ms=det.end_ms,
-                label=det.label,
+                start_ms=cluster.start_ms,
+                end_ms=cluster.end_ms,
+                label=cluster.label,
                 is_manually_modified=False,
                 is_confirmed=False,
                 is_false_positive=False,
                 updated_by=user_id,
             )
         )
-        created += 1
-    return created
+    return len(clusters)
 
 
 def execute_analysis_run(
@@ -284,7 +305,14 @@ def execute_analysis_run(
         or 0
     )
     if existing_edit_count == 0:
-        _populate_edit_segments_from_detections(db, project, db_segments)
+        min_sec, max_sec = resolve_auto_clip_bounds(db, settings)
+        _populate_edit_segments_from_detections(
+            db,
+            project,
+            db_segments,
+            min_duration_sec=min_sec,
+            max_duration_sec=max_sec,
+        )
 
     now = datetime.now(UTC)
     run.status = "completed"
@@ -525,9 +553,22 @@ def compare_analysis_runs(
 
 
 def restore_edits_from_run(
-    db: Session, project_id: int, run_id: int, user_id: int
+    db: Session,
+    project_id: int,
+    run_id: int,
+    user_id: int,
+    *,
+    settings: Settings | None = None,
+    min_duration_sec: int | None = None,
+    max_duration_sec: int | None = None,
 ) -> int:
     """Explicitly replace Layer B edit segments from a chosen Layer A analysis version."""
+    min_sec, max_sec = resolve_auto_clip_bounds(
+        db,
+        settings,
+        min_duration_sec=min_duration_sec,
+        max_duration_sec=max_duration_sec,
+    )
     project = db.get(Project, project_id)
     run = db.get(AnalysisRun, run_id)
     if project is None or run is None or run.project_id != project_id:
@@ -542,7 +583,14 @@ def restore_edits_from_run(
     )
 
     db.query(EditSegment).filter(EditSegment.project_id == project.id).delete()
-    created = _populate_edit_segments_from_detections(db, project, detections, user_id=user_id)
+    created = _populate_edit_segments_from_detections(
+        db,
+        project,
+        detections,
+        user_id=user_id,
+        min_duration_sec=min_sec,
+        max_duration_sec=max_sec,
+    )
     project.active_analysis_run_id = run.id
     project.status = ProjectStatus.ANALYZED.value
     db.add(
@@ -551,7 +599,10 @@ def restore_edits_from_run(
             project_id=project.id,
             analysis_run_id=run.id,
             level="info",
-            message=f"已从识别版本 v{run.version} 手动恢复 {created} 条切片区间",
+            message=(
+                f"已根据识别版本 v{run.version} 的密集唱歌区"
+                f"（{min_sec}–{max_sec}s）自动生成 {created} 个剪辑区间"
+            ),
         )
     )
     db.commit()

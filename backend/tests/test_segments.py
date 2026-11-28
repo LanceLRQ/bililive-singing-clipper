@@ -32,24 +32,35 @@ def test_edit_segments_crud_merge_split_confirm_and_layer_a_isolation(
             project_id=proj_id,
             segment_index=0,
             start_ms=10_000,
-            end_ms=70_000,
+            end_ms=140_000,
             label="singing",
             confidence=0.92,
+            model_name="mock-smad",
+            needs_review=False,
+        )
+        det_speech = DetectionSegment(
+            analysis_run_id=run.id,
+            project_id=proj_id,
+            segment_index=1,
+            start_ms=140_000,
+            end_ms=170_000,
+            label="speech",
+            confidence=0.90,
             model_name="mock-smad",
             needs_review=False,
         )
         det2 = DetectionSegment(
             analysis_run_id=run.id,
             project_id=proj_id,
-            segment_index=1,
-            start_ms=90_000,
-            end_ms=150_000,
+            segment_index=2,
+            start_ms=170_000,
+            end_ms=300_000,
             label="singing",
             confidence=0.89,
             model_name="mock-smad",
             needs_review=False,
         )
-        db.add_all([det1, det2])
+        db.add_all([det1, det_speech, det2])
         proj.active_analysis_run_id = run.id
         proj.status = ProjectStatus.ANALYZED.value
         db.commit()
@@ -60,7 +71,7 @@ def test_edit_segments_crud_merge_split_confirm_and_layer_a_isolation(
     initial = admin_client.get(f"/api/projects/{proj_id}/segments")
     assert initial.status_code == 200
     data = initial.json()
-    assert len(data["detection_segments"]) == 2
+    assert len(data["detection_segments"]) == 3
     assert len(data["edit_segments"]) == 2
 
     # Save modified Layer B boundaries + add manual segment
@@ -93,8 +104,8 @@ def test_edit_segments_crud_merge_split_confirm_and_layer_a_isolation(
                 },
                 {
                     "title": "手动补录清唱",
-                    "start_ms": 200_000,
-                    "end_ms": 240_000,
+                    "start_ms": 400_000,
+                    "end_ms": 440_000,
                     "label": "singing_acapella",
                 },
             ]
@@ -109,18 +120,18 @@ def test_edit_segments_crud_merge_split_confirm_and_layer_a_isolation(
 
     # Layer A detection_segments must remain completely untouched
     assert saved.json()["detection_segments"][0]["start_ms"] == 10_000
-    assert saved.json()["detection_segments"][0]["end_ms"] == 70_000
+    assert saved.json()["detection_segments"][0]["end_ms"] == 140_000
 
-    # Split the 3rd segment at 220_000
+    # Split the 3rd segment at 420_000
     split_res = admin_client.post(
         f"/api/projects/{proj_id}/segments/{edits[2]['id']}/split",
-        json={"split_at_ms": 220_000},
+        json={"split_at_ms": 420_000},
     )
     assert split_res.status_code == 200
     after_split = split_res.json()["edit_segments"]
     assert len(after_split) == 4
-    assert after_split[2]["end_ms"] == 220_000
-    assert after_split[3]["start_ms"] == 220_000
+    assert after_split[2]["end_ms"] == 420_000
+    assert after_split[3]["start_ms"] == 420_000
 
     # Merge the split pair back together
     merge_res = admin_client.post(
@@ -134,8 +145,8 @@ def test_edit_segments_crud_merge_split_confirm_and_layer_a_isolation(
     after_merge = merge_res.json()["edit_segments"]
     assert len(after_merge) == 3
     assert after_merge[2]["title"] == "合并后的清唱"
-    assert after_merge[2]["start_ms"] == 200_000
-    assert after_merge[2]["end_ms"] == 240_000
+    assert after_merge[2]["start_ms"] == 400_000
+    assert after_merge[2]["end_ms"] == 440_000
 
     # Confirm review updates project status to confirmed without creating any exports
     conf = admin_client.post(f"/api/projects/{proj_id}/confirm-review")

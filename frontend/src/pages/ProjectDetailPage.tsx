@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
-  Cpu,
+  ChevronDown,
+  ChevronUp,
   GitCompare,
   RefreshCw,
-  RotateCcw,
   Scissors,
   Sparkles,
   Square,
@@ -15,18 +15,14 @@ import {
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { AnalysisCompareModal } from "@/components/AnalysisCompareModal";
+import { ClipEditorPanel } from "@/components/ClipEditorPanel";
+import { ClipRegionList } from "@/components/ClipRegionList";
 import { ExportConfirmModal } from "@/components/ExportConfirmModal";
-import { ReviewToolbar } from "@/components/ReviewToolbar";
-import { SegmentListTable } from "@/components/SegmentListTable";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StudioTimeline } from "@/components/StudioTimeline";
 import { VideoPlayer } from "@/components/VideoPlayer";
-import {
-  formatBytes,
-  formatDateTime,
-  formatDuration,
-  SEGMENT_LABEL_META,
-} from "@/lib/format";
+import { getClipColor } from "@/lib/clipColors";
+import { formatBytes, formatDateTime, formatDuration } from "@/lib/format";
 import { useTimelineStore } from "@/store/timelineStore";
 
 export function ProjectDetailPage() {
@@ -41,8 +37,15 @@ export function ProjectDetailPage() {
   const [previewStopMs, setPreviewStopMs] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showReanalyzeConfirm, setShowReanalyzeConfirm] = useState(false);
+  const [showAutoGenModal, setShowAutoGenModal] = useState(false);
+  const [autoMinSec, setAutoMinSec] = useState(120);
+  const [autoMaxSec, setAutoMaxSec] = useState(300);
+  const [saveAsDefaultBounds, setSaveAsDefaultBounds] = useState(true);
+  const [autoGenError, setAutoGenError] = useState<string | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [exportSegmentIds, setExportSegmentIds] = useState<number[] | undefined>(undefined);
   const [compareIds, setCompareIds] = useState<{ base: number; target: number } | null>(null);
+  const [showLogs, setShowLogs] = useState(true);
 
   const {
     items: editItems,
@@ -51,8 +54,7 @@ export function ProjectDetailPage() {
     initFromServer,
     stepSelection,
     commitUpdate,
-    toggleConfirm,
-    toggleFalsePositive,
+    deleteSegment,
     splitAt,
     mergeSelected,
     undo,
@@ -90,6 +92,13 @@ export function ProjectDetailPage() {
     enabled: Number.isFinite(id) && id > 0,
   });
 
+  const { data: appSettings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.getSettings,
+  });
+  const defaultMinSec = appSettings?.auto_clip_min_duration_sec ?? 120;
+  const defaultMaxSec = appSettings?.auto_clip_max_duration_sec ?? 300;
+
   const { data: taskLogs } = useQuery({
     queryKey: ["project", id, "task-logs"],
     queryFn: () => api.getTaskLogs(id),
@@ -118,7 +127,12 @@ export function ProjectDetailPage() {
     void el.play();
   }, []);
 
-  // Auto-pause at segment preview end
+  const handleStopPreview = useCallback(() => {
+    videoElRef.current?.pause();
+    setPreviewStopMs(null);
+  }, []);
+
+  // Auto-pause at clip preview end
   useEffect(() => {
     if (previewStopMs === null) return;
     if (currentTimeSec * 1000 >= previewStopMs) {
@@ -161,30 +175,12 @@ export function ProjectDetailPage() {
     mutationFn: () => api.saveProjectSegments(id, toSavePayload()),
     onSuccess: (res) => {
       initFromServer(res.edit_segments);
+      queryClient.setQueryData(["project", id, "segments"], res);
       queryClient.invalidateQueries({ queryKey: ["project", id] });
-      queryClient.invalidateQueries({ queryKey: ["project", id, "segments"] });
-      setNotice("已保存人工修正的切片区间（AI 原始识别结果保持独立不变）。");
+      setNotice("已保存人工剪辑区间。");
     },
     onError: (err) => {
-      setNotice(err instanceof ApiError ? err.message : "保存区间失败");
-    },
-  });
-
-  const confirmReviewMutation = useMutation({
-    mutationFn: async () => {
-      if (dirty) {
-        await api.saveProjectSegments(id, toSavePayload());
-      }
-      return api.confirmProjectReview(id);
-    },
-    onSuccess: (res) => {
-      initFromServer(res.edit_segments);
-      queryClient.invalidateQueries({ queryKey: ["project", id] });
-      queryClient.invalidateQueries({ queryKey: ["project", id, "segments"] });
-      setNotice("已完成人工复核确认，可前往导出。");
-    },
-    onError: (err) => {
-      setNotice(err instanceof ApiError ? err.message : "确认复核失败");
+      setNotice(err instanceof ApiError ? err.message : "保存剪辑区间失败");
     },
   });
 
@@ -197,11 +193,45 @@ export function ProjectDetailPage() {
   });
 
   const restoreMutation = useMutation({
-    mutationFn: (runId: number) => api.restoreEditsFromRun(id, runId),
-    onSuccess: (res) => {
+    mutationFn: async ({
+      runId,
+      minSec,
+      maxSec,
+      syncDefault,
+    }: {
+      runId: number;
+      minSec: number;
+      maxSec: number;
+      syncDefault: boolean;
+    }) => {
+      if (syncDefault && appSettings?.can_manage_paths) {
+        const updated = await api.updateSettings({
+          auto_clip_min_duration_sec: minSec,
+          auto_clip_max_duration_sec: maxSec,
+        });
+        queryClient.setQueryData(["settings"], updated);
+      }
+      return api.restoreEditsFromRun(id, runId, {
+        min_duration_sec: minSec,
+        max_duration_sec: maxSec,
+      });
+    },
+    onSuccess: async (res) => {
+      setShowAutoGenModal(false);
+      setAutoGenError(null);
+      const fresh = await api.getProjectSegments(id);
+      initFromServer(fresh.edit_segments);
+      queryClient.setQueryData(["project", id, "segments"], fresh);
       queryClient.invalidateQueries({ queryKey: ["project", id] });
-      queryClient.invalidateQueries({ queryKey: ["project", id, "segments"] });
-      setNotice(`已从该 AI 识别版本恢复 ${res.restored_count} 个候选切片区间。`);
+      queryClient.invalidateQueries({ queryKey: ["project", id, "task-logs"] });
+      const rangeText =
+        res.min_duration_sec && res.max_duration_sec
+          ? `（${res.min_duration_sec}–${res.max_duration_sec} 秒）`
+          : "";
+      setNotice(`已根据 AI 密集唱歌区${rangeText}生成 ${res.restored_count} 个剪辑区间。`);
+    },
+    onError: (err) => {
+      setAutoGenError(err instanceof ApiError ? err.message : "自动生成剪辑区间失败");
     },
   });
 
@@ -214,8 +244,53 @@ export function ProjectDetailPage() {
   });
 
   const activeSegment = editItems.find((i) => i.clientKey === activeKey) ?? null;
+  const activeIndex = activeSegment
+    ? editItems.findIndex((i) => i.clientKey === activeSegment.clientKey)
+    : -1;
 
-  // Global keyboard shortcuts when not typing in an input
+  const handleOpenExport = async (targetClientKey?: string) => {
+    if (editItems.length === 0) return;
+    const targetIdx = targetClientKey
+      ? editItems.findIndex((i) => i.clientKey === targetClientKey)
+      : -1;
+    if (targetClientKey && targetIdx < 0) return;
+
+    let latestSegments = segmentsData?.edit_segments ?? [];
+    if (
+      dirty ||
+      editItems.some((i) => i.id == null) ||
+      latestSegments.length !== editItems.length
+    ) {
+      const res = await saveSegmentsMutation.mutateAsync();
+      latestSegments = res.edit_segments;
+    }
+
+    if (targetClientKey) {
+      const targetItem = editItems[targetIdx];
+      const matched =
+        (targetItem.id ? latestSegments.find((s) => s.id === targetItem.id) : undefined) ??
+        latestSegments.find(
+          (s) => s.start_ms === targetItem.start_ms && s.end_ms === targetItem.end_ms
+        ) ??
+        latestSegments[targetIdx];
+      if (!matched) {
+        setNotice("未找到可导出的剪辑区间，请先保存后重试。");
+        return;
+      }
+      setExportSegmentIds([matched.id]);
+    } else {
+      const allIds = latestSegments.map((s) => s.id).filter((sid) => sid > 0);
+      if (allIds.length === 0) {
+        setNotice("没有可导出的剪辑区间。");
+        return;
+      }
+      setExportSegmentIds(allIds);
+    }
+
+    setShowExportModal(true);
+  };
+
+  // Global keyboard shortcuts when focus is outside inputs
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -247,22 +322,21 @@ export function ProjectDetailPage() {
         if (next) handlePlayRange(next.start_ms, next.end_ms);
       } else if (e.key.toLowerCase() === "i" && activeSegment) {
         const ms = Math.round(currentTimeSec * 1000);
-        if (ms < activeSegment.end_ms - 500) {
+        if (ms <= activeSegment.end_ms - 1000) {
           commitUpdate(activeSegment.clientKey, { start_ms: ms });
         }
       } else if (e.key.toLowerCase() === "o" && activeSegment) {
         const ms = Math.round(currentTimeSec * 1000);
-        if (ms > activeSegment.start_ms + 500) {
+        if (ms >= activeSegment.start_ms + 1000) {
           commitUpdate(activeSegment.clientKey, { end_ms: ms });
         }
-      } else if (e.key.toLowerCase() === "c" && activeSegment) {
-        toggleConfirm(activeSegment.clientKey);
-      } else if (e.key.toLowerCase() === "x" && activeSegment) {
-        toggleFalsePositive(activeSegment.clientKey);
       } else if (e.key.toLowerCase() === "s" && activeSegment) {
         splitAt(activeSegment.clientKey, Math.round(currentTimeSec * 1000));
       } else if (e.key.toLowerCase() === "m") {
         mergeSelected();
+      } else if ((e.key === "Delete" || e.key === "Backspace") && activeSegment) {
+        e.preventDefault();
+        deleteSegment(activeSegment.clientKey);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -276,24 +350,23 @@ export function ProjectDetailPage() {
     stepSelection,
     handlePlayRange,
     commitUpdate,
-    toggleConfirm,
-    toggleFalsePositive,
+    deleteSegment,
     splitAt,
     mergeSelected,
     saveSegmentsMutation,
   ]);
 
   if (isLoading) {
-    return <div className="p-6 text-sm text-slate-400">正在加载项目工作区...</div>;
+    return <div className="p-6 text-sm text-[var(--muted)]">正在加载项目工作区...</div>;
   }
 
   if (error || !data) {
     return (
-      <div className="space-y-3">
-        <Link to="/projects" className="inline-flex items-center gap-1 text-xs text-amber-400">
+      <div className="p-6 space-y-3">
+        <Link to="/projects" className="inline-flex items-center gap-1 text-xs text-[var(--accent)]">
           <ArrowLeft className="h-3.5 w-3.5" /> 返回项目列表
         </Link>
-        <div className="rounded border border-rose-800 bg-rose-950/50 p-4 text-sm text-rose-300">
+        <div className="rounded-lg border border-[#4a232d] bg-[#29161b] p-4 text-sm text-[#f06e84]">
           未找到该项目或加载失败。
         </div>
       </div>
@@ -303,44 +376,83 @@ export function ProjectDetailPage() {
   const { project, source_file, analysis_runs, detection_segments, export_jobs } = data;
   const effectiveDetections = segmentsData?.detection_segments ?? detection_segments;
 
-  const fallbackDurationSec = source_file.duration_ms ? source_file.duration_ms / 1000 : 0;
+  const detMaxSec =
+    effectiveDetections.length > 0
+      ? Math.max(...effectiveDetections.map((d) => d.end_ms)) / 1000
+      : 0;
+  const fallbackDurationSec = source_file.duration_ms
+    ? source_file.duration_ms / 1000
+    : detMaxSec;
   const effectiveDurationSec = mediaDurationSec > 0 ? mediaDurationSec : fallbackDurationSec;
   const activeRun = analysis_runs.find((r) => ["queued", "running"].includes(r.status));
   const completedRuns = analysis_runs.filter((r) => r.status === "completed");
 
+  const handleAutoGenerateClips = () => {
+    if (!completedRuns[0]) return;
+    setAutoMinSec(defaultMinSec);
+    setAutoMaxSec(defaultMaxSec);
+    setAutoGenError(null);
+    setSaveAsDefaultBounds(Boolean(appSettings?.can_manage_paths));
+    setShowAutoGenModal(true);
+  };
+
+  const handleConfirmAutoGenerate = () => {
+    if (!completedRuns[0]) return;
+    if (!Number.isFinite(autoMinSec) || autoMinSec < 30 || autoMinSec > 3600) {
+      setAutoGenError("最小时长需在 30 至 3600 秒之间。");
+      return;
+    }
+    if (!Number.isFinite(autoMaxSec) || autoMaxSec < 60 || autoMaxSec > 7200) {
+      setAutoGenError("最大时长需在 60 至 7200 秒之间。");
+      return;
+    }
+    if (autoMaxSec < autoMinSec) {
+      setAutoGenError("最大时长不能小于最小时长。");
+      return;
+    }
+    restoreMutation.mutate({
+      runId: completedRuns[0].id,
+      minSec: Math.round(autoMinSec),
+      maxSec: Math.round(autoMaxSec),
+      syncDefault: saveAsDefaultBounds,
+    });
+  };
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+    <div className="h-full min-h-0 flex flex-col overflow-hidden">
+      {/* Pinned Top Studio Header */}
+      <header className="shrink-0 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
           <Link
             to="/projects"
-            className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-amber-300 mb-1"
+            className="h-8 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--ground)] px-2.5 text-xs text-[var(--muted)] hover:text-white hover:border-[var(--control)] shrink-0"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> 返回项目列表
+            <ArrowLeft className="h-3.5 w-3.5" /> 项目
           </Link>
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-lg font-semibold text-white">{project.title}</h1>
-            <StatusBadge status={project.status} />
-            <span className="text-xs text-slate-400 tabular-nums">
-              {formatDuration(
-                effectiveDurationSec > 0 ? effectiveDurationSec * 1000 : source_file.duration_ms
-              )}{" "}
-              · {formatBytes(source_file.file_size)} ·{" "}
-              {source_file.width && source_file.height
-                ? `${source_file.width}x${source_file.height}`
-                : "未探测"}
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 mt-0.5">{source_file.relative_path}</p>
+          <h1
+            title={source_file.relative_path}
+            className="text-[15px] font-semibold text-white truncate max-w-[200px] sm:max-w-[280px] 2xl:max-w-[440px]"
+          >
+            {project.title}
+          </h1>
+          <StatusBadge status={project.status} />
+          <span className="hidden md:inline text-xs text-[var(--faint)] tabular-nums whitespace-nowrap">
+            {formatDuration(
+              effectiveDurationSec > 0 ? effectiveDurationSec * 1000 : source_file.duration_ms
+            )}{" "}
+            · {formatBytes(source_file.file_size)}
+            {source_file.width && source_file.height ? ` · ${source_file.width}x${source_file.height}` : ""}
+            {project.last_analyzed_at && ` · ${formatDateTime(project.last_analyzed_at)}`}
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs xl:shrink-0">
           {completedRuns.length === 0 ? (
             <button
               type="button"
               disabled={Boolean(activeRun) || analyzeMutation.isPending}
               onClick={() => analyzeMutation.mutate(false)}
-              className="inline-flex items-center gap-1.5 rounded bg-amber-500 px-3 py-1.5 font-medium text-slate-950 hover:bg-amber-400 disabled:opacity-40"
+              className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[#4c3c1d] bg-[#2b2212] px-3 font-medium text-[#ebb44c] hover:bg-[#3a2d17] disabled:opacity-40"
             >
               <Sparkles className="h-3.5 w-3.5" />
               {activeRun ? "识别进行中..." : "开始 AI 识别"}
@@ -350,9 +462,9 @@ export function ProjectDetailPage() {
               type="button"
               disabled={Boolean(activeRun) || analyzeMutation.isPending}
               onClick={() => setShowReanalyzeConfirm(true)}
-              className="inline-flex items-center gap-1.5 rounded border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-amber-300 hover:bg-amber-500/25 disabled:opacity-40"
+              className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--control)] bg-[var(--raised)] px-3 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
               重新识别
             </button>
           )}
@@ -366,7 +478,7 @@ export function ProjectDetailPage() {
                   target: completedRuns[0].id,
                 })
               }
-              className="inline-flex items-center gap-1.5 rounded border border-[#2a3145] bg-[#161b26] px-3 py-1.5 text-slate-200 hover:bg-[#1f2636]"
+              className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2.5 text-[var(--text)] hover:bg-[var(--active)]"
             >
               <GitCompare className="h-3.5 w-3.5" />
               对比版本
@@ -375,24 +487,9 @@ export function ProjectDetailPage() {
 
           <button
             type="button"
-            disabled={editItems.filter((i) => !i.is_false_positive).length === 0}
-            onClick={async () => {
-              if (dirty) {
-                await saveSegmentsMutation.mutateAsync();
-              }
-              setShowExportModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded bg-emerald-500 px-3 py-1.5 font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
-          >
-            <Scissors className="h-3.5 w-3.5" />
-            确认并导出
-          </button>
-
-          <button
-            type="button"
             onClick={() => probeMutation.mutate(source_file.relative_path)}
             disabled={probeMutation.isPending}
-            className="inline-flex items-center gap-1.5 rounded border border-[#2a3145] bg-[#161b26] px-3 py-1.5 text-slate-200 hover:bg-[#1f2636]"
+            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2.5 text-[var(--text)] hover:bg-[var(--active)]"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             刷新信息
@@ -407,178 +504,282 @@ export function ProjectDetailPage() {
                 deleteMutation.mutate();
               }
             }}
-            className="inline-flex items-center gap-1.5 rounded border border-rose-800/70 bg-rose-950/30 px-3 py-1.5 text-rose-300 hover:bg-rose-950/60"
+            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[#4a232d] bg-[#1c1014] px-2.5 text-[#f06e84] hover:bg-[#29161b]"
           >
             <Trash2 className="h-3.5 w-3.5" />
             删除记录
           </button>
-        </div>
-      </div>
 
-      {notice && (
-        <div className="rounded-md border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs text-sky-200 flex justify-between">
-          <span>{notice}</span>
-          <button type="button" onClick={() => setNotice(null)} className="text-sky-300">
-            关闭
+          <button
+            type="button"
+            disabled={editItems.length === 0 || saveSegmentsMutation.isPending}
+            onClick={() => void handleOpenExport()}
+            className="h-8 inline-flex items-center gap-1.5 rounded-md bg-[var(--primary-bg)] px-3.5 font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)] disabled:opacity-40"
+          >
+            <Scissors className="h-3.5 w-3.5" />
+            确认并导出
           </button>
         </div>
-      )}
+      </header>
 
-      {project.cache_stale_reason && (
-        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
-          {project.cache_stale_reason}
-        </div>
-      )}
-
-      {activeRun && (
-        <div className="rounded-lg border border-blue-500/40 bg-blue-950/25 p-3 space-y-2 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-blue-200 font-medium">
-              AI 识别 v{activeRun.version}（{activeRun.status === "queued" ? "排队中" : "推理中"}）
-              {activeRun.total_chunks > 0 &&
-                ` · 分块 ${activeRun.current_chunk}/${activeRun.total_chunks}`}
-            </span>
-            <button
-              type="button"
-              onClick={() => cancelRunMutation.mutate(activeRun.id)}
-              className="inline-flex items-center gap-1 rounded border border-rose-700/70 px-2 py-0.5 text-rose-300 hover:bg-rose-950/60"
-            >
-              <Square className="h-3 w-3" /> 取消识别
-            </button>
-          </div>
-          <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-amber-400 transition-all duration-300"
-              style={{ width: `${Math.round(activeRun.progress * 100)}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      <VideoPlayer
-        streamUrl={`/api/projects/${project.id}/stream`}
-        extension={source_file.extension}
-        title={project.title}
-        fallbackDurationSec={fallbackDurationSec}
-        onVideoElement={(el) => {
-          videoElRef.current = el;
-        }}
-        onTimeUpdate={setCurrentTimeSec}
-        onDurationChange={setMediaDurationSec}
-      />
-
-      <StudioTimeline
-        durationSec={effectiveDurationSec}
-        currentTimeSec={currentTimeSec}
-        waveform={waveform}
-        detections={effectiveDetections}
-        onSeek={handleSeek}
-        onGenerateWaveform={() => waveformMutation.mutate()}
-        isGeneratingWaveform={waveformMutation.isPending}
-      />
-
-      <ReviewToolbar
-        currentTimeSec={currentTimeSec}
-        durationSec={effectiveDurationSec}
-        activeSegment={activeSegment}
-        onPlayRange={handlePlayRange}
-        onSave={() => saveSegmentsMutation.mutate()}
-        onConfirmAllReview={() => confirmReviewMutation.mutate()}
-        isSaving={saveSegmentsMutation.isPending}
-        isConfirming={confirmReviewMutation.isPending}
-      />
-
-      <SegmentListTable detections={effectiveDetections} onPlayRange={handlePlayRange} />
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="rounded-lg border border-[#232838] bg-[#13161f] p-4 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-medium text-slate-200 flex items-center gap-1.5">
-              <Cpu className="h-3.5 w-3.5 text-amber-400" /> A 层：AI 原始识别 ({effectiveDetections.length}) · 上次分析{" "}
-              {formatDateTime(project.last_analyzed_at)}
-            </h3>
-            {completedRuns[0] && (
+      {/* Split Workspace: Left Video+Timeline / Right Vertical Inspector Rail */}
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
+        {/* Left Pane (strictly Video + Multi-track Timeline) */}
+        <section className="flex-1 min-w-0 lg:h-full lg:overflow-y-auto p-3.5 space-y-3 bg-[var(--ground)]">
+          {notice && (
+            <div className="rounded-md border border-[#223e57] bg-[#132230] px-3.5 py-2 text-xs text-[#7ec2f5] flex items-center justify-between gap-2">
+              <span>{notice}</span>
               <button
                 type="button"
-                onClick={() => {
-                  if (
-                    window.confirm("将使用所选 AI 原始识别结果覆盖当前人工切片区间，确认继续？")
-                  ) {
-                    restoreMutation.mutate(completedRuns[0].id);
-                  }
-                }}
-                className="inline-flex items-center gap-1 text-[11px] text-amber-400 hover:underline"
+                onClick={() => setNotice(null)}
+                className="text-white/80 hover:text-white shrink-0"
               >
-                <RotateCcw className="h-3 w-3" /> 恢复原始结果
+                关闭
               </button>
-            )}
-          </div>
-          <div className="max-h-44 overflow-y-auto space-y-1 text-xs">
-            {effectiveDetections.length === 0 ? (
-              <div className="text-slate-500">尚未生成 AI 识别记录</div>
-            ) : (
-              effectiveDetections.map((seg) => {
-                const meta = SEGMENT_LABEL_META[seg.label] ?? SEGMENT_LABEL_META.unknown;
-                return (
-                  <button
-                    key={seg.id}
-                    type="button"
-                    onClick={() => handleSeek(seg.start_ms / 1000)}
-                    className="w-full flex items-center justify-between rounded bg-[#0b0d12] px-2.5 py-1.5 hover:bg-[#191f2e] text-left tabular-nums"
-                  >
-                    <span className="font-mono text-slate-300">
-                      {formatDuration(seg.start_ms)} – {formatDuration(seg.end_ms)}
-                    </span>
-                    <span className={`rounded border px-1.5 py-0.5 text-[10px] ${meta.badgeClass}`}>
-                      {meta.label} {(seg.confidence * 100).toFixed(0)}%
-                    </span>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
+            </div>
+          )}
 
-        <div className="rounded-lg border border-[#232838] bg-[#13161f] p-4 space-y-2.5">
-          <h3 className="text-xs font-medium text-slate-200 flex items-center gap-1.5">
-            <Terminal className="h-3.5 w-3.5 text-emerald-400" /> 后台任务日志 · 导出任务 {export_jobs.length} 次
-          </h3>
-          <div className="max-h-44 overflow-y-auto space-y-1 text-[11px]">
-            {(taskLogs ?? []).length === 0 ? (
-              <div className="text-slate-500">暂无后台任务日志</div>
-            ) : (
-              (taskLogs ?? []).map((log) => (
-                <div key={log.id} className="rounded bg-[#0b0d12] px-2.5 py-1.5 text-slate-300">
-                  <span className="text-slate-500 mr-1.5">[{log.task_type}]</span>
-                  <span>{log.message}</span>
+          {project.cache_stale_reason && (
+            <div className="rounded-md border border-[#4c3c1d] bg-[#2b2212] px-3.5 py-2 text-xs text-[#ebb44c]">
+              {project.cache_stale_reason}
+            </div>
+          )}
+
+          {activeRun && (
+            <div className="rounded-lg border border-[#223e57] bg-[#132230]/60 p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[#7ec2f5] font-medium tabular-nums">
+                  AI 识别 v{activeRun.version}（{activeRun.status === "queued" ? "排队中" : "推理中"}）
+                  {activeRun.total_chunks > 0 &&
+                    ` · 分块 ${activeRun.current_chunk}/${activeRun.total_chunks}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => cancelRunMutation.mutate(activeRun.id)}
+                  className="inline-flex items-center gap-1 rounded border border-[#4a232d] px-2 py-0.5 text-[#f06e84] hover:bg-[#29161b]"
+                >
+                  <Square className="h-3 w-3" /> 取消识别
+                </button>
+              </div>
+              <div className="w-full h-1.5 bg-[var(--raised)] rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[var(--accent)] transition-[width] duration-300"
+                  style={{ width: `${Math.round(activeRun.progress * 100)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          <VideoPlayer
+            streamUrl={`/api/projects/${project.id}/stream`}
+            extension={source_file.extension}
+            title={project.title}
+            fallbackDurationSec={fallbackDurationSec}
+            onVideoElement={(el) => {
+              videoElRef.current = el;
+            }}
+            onTimeUpdate={setCurrentTimeSec}
+            onDurationChange={setMediaDurationSec}
+            onPlayStateChange={(playing) => {
+              if (!playing) setPreviewStopMs(null);
+            }}
+          />
+
+          <StudioTimeline
+            durationSec={effectiveDurationSec}
+            currentTimeSec={currentTimeSec}
+            waveform={waveform}
+            detections={effectiveDetections}
+            hasCompletedAnalysis={completedRuns.length > 0}
+            autoClipMinSec={defaultMinSec}
+            autoClipMaxSec={defaultMaxSec}
+            onSeek={handleSeek}
+            onGenerateWaveform={() => waveformMutation.mutate()}
+            isGeneratingWaveform={waveformMutation.isPending}
+            onAutoGenerateClips={handleAutoGenerateClips}
+            isAutoGenerating={restoreMutation.isPending}
+            onSave={() => saveSegmentsMutation.mutate()}
+            isSaving={saveSegmentsMutation.isPending}
+          />
+        </section>
+
+        {/* Right Vertical Inspector Rail (Clip Editor + Clip List + Task Logs Card) */}
+        <aside className="w-full lg:w-[376px] xl:w-[408px] shrink-0 border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--surface)] lg:h-full lg:overflow-y-auto">
+          <div className="p-3.5 space-y-3.5">
+            <ClipEditorPanel
+              activeSegment={activeSegment}
+              activeColor={getClipColor(Math.max(0, activeIndex))}
+              currentTimeSec={currentTimeSec}
+              durationSec={effectiveDurationSec}
+              isPreviewing={previewStopMs !== null}
+              onSeek={handleSeek}
+              onPlayRange={handlePlayRange}
+              onStopPreview={handleStopPreview}
+              onExportSingle={(key) => void handleOpenExport(key)}
+            />
+
+            <ClipRegionList
+              durationSec={effectiveDurationSec}
+              currentTimeSec={currentTimeSec}
+              onSeek={handleSeek}
+              onPlayRange={handlePlayRange}
+              onExportSingle={(key) => void handleOpenExport(key)}
+              onExportAll={() => void handleOpenExport()}
+              isSaving={saveSegmentsMutation.isPending}
+            />
+
+            {/* Background Task Log Card */}
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--ground)] overflow-hidden text-xs">
+              <button
+                type="button"
+                onClick={() => setShowLogs((v) => !v)}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between text-[var(--text)] hover:bg-[var(--surface)]"
+              >
+                <span className="flex items-center gap-2 font-semibold text-[13px]">
+                  <Terminal className="h-3.5 w-3.5 text-[var(--positive)]" />
+                  后台任务日志
+                  <span className="text-[11px] font-normal text-[var(--faint)] tabular-nums">
+                    {(taskLogs ?? []).length} 条 · 导出 {export_jobs.length} 次
+                  </span>
+                </span>
+                {showLogs ? (
+                  <ChevronUp className="h-4 w-4 text-[var(--faint)]" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-[var(--faint)]" />
+                )}
+              </button>
+
+              {showLogs && (
+                <div className="px-3.5 pb-3 max-h-60 overflow-y-auto space-y-1.5 text-xs border-t border-[var(--border)] pt-2.5">
+                  {(taskLogs ?? []).length === 0 ? (
+                    <div className="py-2 text-center text-[var(--faint)]">暂无后台任务日志</div>
+                  ) : (
+                    (taskLogs ?? []).map((log) => (
+                      <div
+                        key={log.id}
+                        className="rounded border border-[var(--rule)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--muted)] leading-relaxed"
+                      >
+                        <span className="text-[var(--faint)] mr-1.5 tabular-nums">
+                          [{log.task_type}]
+                        </span>
+                        <span className="text-[var(--text)]">{log.message}</span>
+                      </div>
+                    ))
+                  )}
                 </div>
-              ))
-            )}
+              )}
+            </div>
           </div>
-        </div>
+        </aside>
       </div>
 
+      {showAutoGenModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+          <div className="w-full max-w-md rounded-lg border border-[var(--control)] bg-[var(--surface)] p-5 space-y-4 text-xs">
+            <h2 className="text-sm font-semibold text-white">AI 自动生成剪辑区间参数</h2>
+            <p className="text-[var(--muted)]">
+              依据 AI 参考轨中的密集唱歌段聚合生成片段，并严格控制每段时长在以下区间内：
+            </p>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[var(--text)] mb-1">最小时长（秒）</label>
+                <input
+                  type="number"
+                  min={30}
+                  max={3600}
+                  step={10}
+                  value={autoMinSec}
+                  onChange={(e) => setAutoMinSec(Number(e.target.value))}
+                  className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-white tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                />
+                <span className="text-[11px] text-[var(--faint)] mt-1 block tabular-nums">
+                  约 {Math.floor(autoMinSec / 60)} 分 {Math.round(autoMinSec % 60)} 秒
+                </span>
+              </div>
+              <div>
+                <label className="block text-[var(--text)] mb-1">最大时长（秒）</label>
+                <input
+                  type="number"
+                  min={60}
+                  max={7200}
+                  step={10}
+                  value={autoMaxSec}
+                  onChange={(e) => setAutoMaxSec(Number(e.target.value))}
+                  className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-white tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                />
+                <span className="text-[11px] text-[var(--faint)] mt-1 block tabular-nums">
+                  约 {Math.floor(autoMaxSec / 60)} 分 {Math.round(autoMaxSec % 60)} 秒
+                </span>
+              </div>
+            </div>
+
+            {editItems.length > 0 && (
+              <div className="rounded border border-[#4c3c1d] bg-[#2b2212] px-3 py-2 text-[#ebb44c]">
+                注意：生成结果将替换当前列表中的 {editItems.length} 个剪辑区间（不会删除原始识别记录）。
+              </div>
+            )}
+
+            {appSettings?.can_manage_paths && (
+              <label className="flex items-center gap-2 text-[var(--muted)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={saveAsDefaultBounds}
+                  onChange={(e) => setSaveAsDefaultBounds(e.target.checked)}
+                  className="rounded accent-[#e8a23b]"
+                />
+                同步保存为系统全局默认设置
+              </label>
+            )}
+
+            {autoGenError && (
+              <div className="rounded border border-[#4a232d] bg-[#29161b] px-3 py-2 text-[#f06e84]">
+                {autoGenError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAutoGenModal(false)}
+                className="h-8 rounded-md border border-[var(--control)] bg-[var(--raised)] px-3 text-[var(--text)] hover:bg-[var(--active)]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={restoreMutation.isPending}
+                onClick={handleConfirmAutoGenerate}
+                className="h-8 rounded-md bg-[var(--primary-bg)] px-3.5 font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)] disabled:opacity-50"
+              >
+                {restoreMutation.isPending ? "生成中..." : "生成剪辑区间"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showReanalyzeConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-md rounded-lg border border-[#2a3145] bg-[#13161f] p-5 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+          <div className="w-full max-w-md rounded-lg border border-[var(--control)] bg-[var(--surface)] p-5 space-y-4">
             <h2 className="text-sm font-semibold text-white">确认重新运行 AI 识别？</h2>
-            <ul className="text-xs text-slate-300 space-y-1.5 list-disc pl-4">
+            <ul className="text-xs text-[var(--muted)] space-y-1.5 list-disc pl-4">
               <li>将重新调用模型分析完整音频。</li>
               <li>原有的历史识别版本（Layer A）将会完整保留，方便后续对比。</li>
-              <li>当前人工修改的切片区间（Layer B）不会被静默覆盖。</li>
+              <li>当前人工剪辑区间（Layer B）不会被静默覆盖。</li>
             </ul>
             <div className="flex justify-end gap-2 text-xs">
               <button
                 type="button"
                 onClick={() => setShowReanalyzeConfirm(false)}
-                className="rounded border border-[#2a3145] px-3 py-1.5 text-slate-300"
+                className="h-8 rounded-md border border-[var(--control)] bg-[var(--raised)] px-3 text-[var(--text)] hover:bg-[var(--active)]"
               >
                 取消
               </button>
               <button
                 type="button"
                 onClick={() => analyzeMutation.mutate(true)}
-                className="rounded bg-amber-500 px-3 py-1.5 font-medium text-slate-950 hover:bg-amber-400"
+                className="h-8 rounded-md bg-[var(--primary-bg)] px-3.5 font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)]"
               >
                 确认重新识别
               </button>
@@ -600,9 +801,14 @@ export function ProjectDetailPage() {
       {showExportModal && (
         <ExportConfirmModal
           projectId={id}
-          onClose={() => setShowExportModal(false)}
+          segmentIds={exportSegmentIds}
+          onClose={() => {
+            setShowExportModal(false);
+            setExportSegmentIds(undefined);
+          }}
           onExportStarted={(jobId) => {
             setShowExportModal(false);
+            setExportSegmentIds(undefined);
             setNotice(`导出任务 #${jobId} 已提交至 FFmpeg Worker。`);
             queryClient.invalidateQueries({ queryKey: ["project", id] });
             queryClient.invalidateQueries({ queryKey: ["project", id, "task-logs"] });

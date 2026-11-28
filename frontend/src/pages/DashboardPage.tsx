@@ -26,147 +26,171 @@ export function DashboardPage() {
     (counts.exporting ?? 0);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold text-white">工作台概览</h1>
-          <p className="text-xs text-slate-400 mt-0.5">
-            识别与导出严格分离，所有切片必须经人工复核与确认。
-          </p>
-        </div>
+        <h1 className="text-xl font-semibold tracking-tight text-white">工作台概览</h1>
         <Link
           to="/files"
-          className="inline-flex items-center gap-2 rounded-md bg-amber-500 px-3.5 py-2 text-sm font-medium text-slate-950 hover:bg-amber-400 transition-colors"
+          className="h-9 inline-flex items-center gap-2 rounded-md bg-[var(--primary-bg)] px-3.5 text-[13px] font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)] transition-colors"
         >
           <FolderOpen className="h-4 w-4" />
-          浏览录制目录 A
+          浏览录制目录
         </Link>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-lg border border-[#232838] bg-[#13161f] p-4">
-          <div className="text-xs text-slate-400">总项目数</div>
+      {/* Unified Divided KPI Strip */}
+      <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border)]">
+        <div className="p-4">
+          <div className="text-[13px] text-[var(--muted)]">总项目数</div>
           <div className="mt-1.5 text-2xl font-semibold tabular-nums text-white">
             {summary?.total_projects ?? 0}
           </div>
         </div>
-        <div className="rounded-lg border border-[#232838] bg-[#13161f] p-4">
-          <div className="text-xs text-slate-400">待人工复核 / 已确认</div>
-          <div className="mt-1.5 text-2xl font-semibold tabular-nums text-amber-300">
+        <div className="p-4">
+          <div className="text-[13px] text-[var(--muted)]">待复核 / 已确认</div>
+          <div className="mt-1.5 text-2xl font-semibold tabular-nums text-white">
             {waitingReview}
           </div>
         </div>
-        <div className="rounded-lg border border-[#232838] bg-[#13161f] p-4">
-          <div className="text-xs text-slate-400">队列 / 执行中任务</div>
-          <div className="mt-1.5 text-2xl font-semibold tabular-nums text-sky-300">
+        <div className="p-4">
+          <div className="text-[13px] text-[var(--muted)]">进行中任务</div>
+          <div className="mt-1.5 text-2xl font-semibold tabular-nums text-white">
             {runningTasks}
           </div>
         </div>
-        <div className="rounded-lg border border-[#232838] bg-[#13161f] p-4">
-          <div className="text-xs text-slate-400">已完成导出</div>
-          <div className="mt-1.5 text-2xl font-semibold tabular-nums text-emerald-300">
+        <div className="p-4">
+          <div className="text-[13px] text-[var(--muted)]">已完成导出</div>
+          <div className="mt-1.5 text-2xl font-semibold tabular-nums text-white">
             {counts.exported ?? 0}
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <section className="lg:col-span-2 rounded-lg border border-[#232838] bg-[#13161f] overflow-hidden">
-          <div className="px-4 py-3 border-b border-[#232838] flex items-center justify-between">
-            <h2 className="text-sm font-medium text-white">最近项目</h2>
-            <Link to="/projects" className="text-xs text-amber-400 hover:underline">
-              查看全部
+      {/* Recent Projects + System Nodes (matched bottom edges on desktop) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:items-stretch">
+        <section className="lg:col-span-8 rounded-lg border border-[var(--border)] bg-[var(--surface)] flex flex-col justify-between overflow-hidden">
+          <div>
+            <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between">
+              <h2 className="text-sm font-medium text-white">最近项目</h2>
+              <Link to="/projects" className="text-[13px] text-[var(--muted)] hover:text-white">
+                查看全部
+              </Link>
+            </div>
+            {summaryLoading ? (
+              <div className="p-6 text-[13px] text-[var(--faint)]">加载中...</div>
+            ) : !summary || summary.recent_projects.length === 0 ? (
+              <div className="p-8 text-center text-[13px] text-[var(--faint)]">
+                暂无处理项目，请前往「录制目录」选择视频创建项目。
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--rule)]">
+                {summary.recent_projects.map((p) => (
+                  <Link
+                    key={p.id}
+                    to={`/projects/${p.id}`}
+                    className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-[var(--raised)] transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-white truncate">{p.title}</div>
+                      <div className="text-xs text-[var(--faint)] truncate mt-0.5 tabular-nums">
+                        {p.relative_path} · {formatBytes(p.file_size)} · {formatDuration(p.duration_ms)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="hidden sm:inline text-xs text-[var(--faint)] tabular-nums">
+                        {formatDateTime(p.updated_at)}
+                      </span>
+                      <StatusBadge status={p.status} />
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="px-4 py-2.5 border-t border-[var(--border)] flex items-center justify-between text-xs text-[var(--faint)] tabular-nums">
+            <span>共 {summary?.total_projects ?? 0} 个已建档项目</span>
+            <Link to="/files" className="text-[var(--muted)] hover:text-white">
+              前往录制目录新建 →
             </Link>
           </div>
-          {summaryLoading ? (
-            <div className="p-6 text-sm text-slate-400">加载中...</div>
-          ) : !summary || summary.recent_projects.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-400">
-              暂无处理项目，请前往「录制目录 A」选择视频创建项目。
-            </div>
-          ) : (
-            <div className="divide-y divide-[#1e2333]">
-              {summary.recent_projects.map((p) => (
-                <Link
-                  key={p.id}
-                  to={`/projects/${p.id}`}
-                  className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-[#191d29] transition-colors"
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-slate-100 truncate">{p.title}</div>
-                    <div className="text-xs text-slate-400 truncate mt-0.5 tabular-nums">
-                      {p.relative_path} · {formatBytes(p.file_size)} · {formatDuration(p.duration_ms)}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="hidden sm:inline text-xs text-slate-500 tabular-nums">
-                      {formatDateTime(p.updated_at)}
-                    </span>
-                    <StatusBadge status={p.status} />
-                  </div>
-                </Link>
-              ))}
-            </div>
-          )}
         </section>
 
-        <section className="rounded-lg border border-[#232838] bg-[#13161f] p-4 space-y-3">
-          <h2 className="text-sm font-medium text-white flex items-center gap-2">
-            <Server className="h-4 w-4 text-slate-400" />
-            运行节点状态
-          </h2>
-          <div className="space-y-2 text-xs">
-            <div className="flex items-center justify-between py-1 border-b border-[#1e2333]">
-              <span className="text-slate-400 flex items-center gap-1.5">
-                <Database className="h-3.5 w-3.5" /> 数据库
-              </span>
-              <span className={sys?.db_ok ? "text-emerald-400" : "text-rose-400"}>
-                {sys?.db_ok ? "正常" : "异常"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between py-1 border-b border-[#1e2333]">
-              <span className="text-slate-400 flex items-center gap-1.5">
-                <HardDrive className="h-3.5 w-3.5" /> Redis 队列
-              </span>
-              <span className={sys?.redis_ok ? "text-emerald-400" : "text-amber-400"}>
-                {sys?.redis_ok ? "已连接" : "未连接"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between py-1 border-b border-[#1e2333]">
-              <span className="text-slate-400">FFmpeg / FFprobe</span>
-              <span
-                className={
-                  sys?.ffmpeg_available && sys?.ffprobe_available
-                    ? "text-emerald-400"
-                    : "text-rose-400"
-                }
-              >
-                {sys?.ffmpeg_available && sys?.ffprobe_available ? "就绪" : "缺失"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between py-1">
-              <span className="text-slate-400 flex items-center gap-1.5">
-                <Cpu className="h-3.5 w-3.5" /> 推理设备
-              </span>
-              <span className="text-slate-200 uppercase">
-                {sys?.active_compute_device ?? "cpu"}
-              </span>
+        <section className="lg:col-span-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3.5 flex flex-col justify-between gap-2">
+          <div className="space-y-2">
+            <h2 className="text-sm font-medium text-white flex items-center gap-2">
+              <Server className="h-4 w-4 text-[var(--faint)]" />
+              运行节点状态
+            </h2>
+            <div className="divide-y divide-[var(--rule)] text-[13px]">
+              <div className="flex items-center justify-between py-1.5">
+                <span className="text-[var(--muted)] flex items-center gap-1.5">
+                  <Database className="h-3.5 w-3.5 text-[var(--faint)]" /> 数据库
+                </span>
+                <span className={sys?.db_ok ? "text-[var(--positive)]" : "text-[var(--negative)]"}>
+                  {sys?.db_ok ? "正常" : "异常"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-1.5">
+                <span className="text-[var(--muted)] flex items-center gap-1.5">
+                  <HardDrive className="h-3.5 w-3.5 text-[var(--faint)]" /> Redis 队列
+                </span>
+                <span className={sys?.redis_ok ? "text-[var(--positive)]" : "text-[var(--warning)]"}>
+                  {sys?.redis_ok ? "已连接" : "未连接"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-1.5">
+                <span className="text-[var(--muted)]">FFmpeg / FFprobe</span>
+                <span
+                  className={
+                    sys?.ffmpeg_available && sys?.ffprobe_available
+                      ? "text-[var(--positive)]"
+                      : "text-[var(--negative)]"
+                  }
+                >
+                  {sys?.ffmpeg_available && sys?.ffprobe_available ? "就绪" : "缺失"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-1.5">
+                <span className="text-[var(--muted)] flex items-center gap-1.5">
+                  <Cpu className="h-3.5 w-3.5 text-[var(--faint)]" /> 推理设备
+                </span>
+                <span className="text-white uppercase font-medium">
+                  {sys?.active_compute_device ?? "cpu"}
+                </span>
+              </div>
             </div>
           </div>
 
           {sys?.gpus && sys.gpus.length > 0 && (
-            <div className="space-y-2 pt-2 border-t border-[#232838]">
-              {sys.gpus.map((gpu) => (
-                <div key={gpu.index} className="rounded bg-[#0b0d12] p-2.5 text-xs space-y-1">
-                  <div className="font-medium text-slate-200 truncate">{gpu.name}</div>
-                  <div className="flex justify-between text-slate-400 tabular-nums">
-                    <span>
-                      显存 {gpu.memory_used_mb} / {gpu.memory_total_mb} MiB
-                    </span>
-                    <span>空闲 {gpu.memory_free_mb} MiB</span>
+            <div className="space-y-2 pt-1.5 border-t border-[var(--border)]">
+              {sys.gpus.map((gpu) => {
+                const usedPct =
+                  gpu.memory_total_mb > 0
+                    ? Math.min(100, Math.round((gpu.memory_used_mb / gpu.memory_total_mb) * 100))
+                    : 0;
+                return (
+                  <div
+                    key={gpu.index}
+                    className="rounded-md border border-[var(--rule)] bg-[var(--ground)] p-2 text-xs space-y-1.5"
+                  >
+                    <div className="text-[13px] font-medium text-white truncate">{gpu.name}</div>
+                    <div className="w-full h-1 rounded-full bg-[var(--raised)] overflow-hidden">
+                      <div
+                        className="h-full bg-[var(--accent)]"
+                        style={{ width: `${usedPct}%` }}
+                      />
+                    </div>
+                    <div className="flex justify-between text-xs text-[var(--faint)] tabular-nums">
+                      <span>
+                        已用 {gpu.memory_used_mb} / {gpu.memory_total_mb} MiB
+                      </span>
+                      <span>空闲 {gpu.memory_free_mb} MiB</span>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

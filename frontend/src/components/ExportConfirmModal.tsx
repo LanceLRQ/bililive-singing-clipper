@@ -57,17 +57,18 @@ export function ExportConfirmModal({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-lg border border-[#2a3145] bg-[#13161f] shadow-2xl">
-        <div className="px-5 py-3.5 border-b border-[#232838] flex items-center justify-between">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+      <div className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-lg border border-[var(--control)] bg-[var(--surface)]">
+        <div className="px-5 py-3.5 border-b border-[var(--border)] flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Scissors className="h-4 w-4 text-amber-400" />
-            <h2 className="text-sm font-semibold text-white">确认切片并导出至目录 B</h2>
+            <Scissors className="h-4 w-4 text-[var(--accent)]" />
+            <h2 className="text-sm font-semibold text-white">确认切片并导出至切片目录</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-slate-400 hover:text-white"
+            aria-label="关闭导出弹窗"
+            className="rounded p-1 text-[var(--faint)] hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -76,11 +77,11 @@ export function ExportConfirmModal({
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
             <div>
-              <label className="block text-slate-400 mb-1">导出模式</label>
+              <label className="block text-[var(--muted)] mb-1">导出模式</label>
               <select
                 value={exportMode}
                 onChange={(e) => setExportMode(e.target.value as typeof exportMode)}
-                className="w-full rounded border border-[#2a3145] bg-[#0b0d12] px-2.5 py-1.5 text-slate-200"
+                className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-white"
               >
                 <option value="encode">高质量重编码（帧级精确）</option>
                 <option value="copy">快速流复制（无重编码）</option>
@@ -90,12 +91,12 @@ export function ExportConfirmModal({
 
             {exportMode === "encode" && (
               <div>
-                <label className="block text-slate-400 mb-1">视频编码 / 质量 (CRF/CQ)</label>
+                <label className="block text-[var(--muted)] mb-1">视频编码 / 质量 (CRF/CQ)</label>
                 <div className="flex gap-2">
                   <select
                     value={videoCodec}
                     onChange={(e) => setVideoCodec(e.target.value)}
-                    className="flex-1 rounded border border-[#2a3145] bg-[#0b0d12] px-2 py-1.5 text-slate-200"
+                    className="h-8 flex-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2 text-white"
                   >
                     <option value="h264">H.264 (高兼容)</option>
                     <option value="h265">H.265 / HEVC</option>
@@ -106,7 +107,7 @@ export function ExportConfirmModal({
                     max={36}
                     value={crf}
                     onChange={(e) => setCrf(Number(e.target.value))}
-                    className="w-16 rounded border border-[#2a3145] bg-[#0b0d12] px-2 py-1.5 text-slate-200 tabular-nums"
+                    className="h-8 w-16 rounded border border-[var(--control)] bg-[var(--ground)] px-2 text-white tabular-nums"
                   />
                 </div>
               </div>
@@ -114,11 +115,11 @@ export function ExportConfirmModal({
 
             {exportMode === "audio_only" && (
               <div>
-                <label className="block text-slate-400 mb-1">音频格式</label>
+                <label className="block text-[var(--muted)] mb-1">音频格式</label>
                 <select
                   value={audioCodec}
                   onChange={(e) => setAudioCodec(e.target.value)}
-                  className="w-full rounded border border-[#2a3145] bg-[#0b0d12] px-2.5 py-1.5 text-slate-200"
+                  className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-white"
                 >
                   <option value="aac">AAC (.m4a)</option>
                   <option value="mp3">MP3 (.mp3)</option>
@@ -128,11 +129,11 @@ export function ExportConfirmModal({
             )}
 
             <div>
-              <label className="block text-slate-400 mb-1">同名文件冲突策略</label>
+              <label className="block text-[var(--muted)] mb-1">同名文件冲突策略</label>
               <select
                 value={conflictPolicy}
                 onChange={(e) => setConflictPolicy(e.target.value as typeof conflictPolicy)}
-                className="w-full rounded border border-[#2a3145] bg-[#0b0d12] px-2.5 py-1.5 text-slate-200"
+                className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-white"
               >
                 <option value="rename">自动编号重命名</option>
                 <option value="skip">跳过同名文件</option>
@@ -141,66 +142,66 @@ export function ExportConfirmModal({
             </div>
 
             <div className="sm:col-span-2 md:col-span-3">
-              <label className="block text-slate-400 mb-1">
-                目录 B 导出分组子目录（留空则按当前时间自动命名组文件夹）
+              <label className="block text-[var(--muted)] mb-1">
+                切片目录导出分组子目录（留空则按当前时间自动命名组文件夹）
               </label>
               <input
                 type="text"
                 value={subfolder}
                 onChange={(e) => setSubfolder(e.target.value)}
                 placeholder={preview?.output_subfolder ?? "例如：20261128_140000_歌回"}
-                className="w-full rounded border border-[#2a3145] bg-[#0b0d12] px-3 py-1.5 text-slate-200 placeholder-slate-500"
+                className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-3 text-white placeholder-[#8e8e95]"
               />
             </div>
           </div>
 
           {preview?.keyframe_warning && (
-            <div className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-200 flex items-start gap-2">
+            <div className="rounded border border-[#4c3c1d] bg-[#2b2212] px-3 py-2 text-[#ebb44c] flex items-start gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
               <span>{preview.keyframe_warning}</span>
             </div>
           )}
 
           {error && (
-            <div className="rounded border border-rose-800 bg-rose-950/60 px-3 py-2 text-rose-200">
+            <div className="rounded border border-[#4a232d] bg-[#29161b] px-3 py-2 text-[#f06e84]">
               {error instanceof ApiError ? error.message : "预览生成失败，请确认存在有效片段。"}
             </div>
           )}
           {errorMsg && (
-            <div className="rounded border border-rose-800 bg-rose-950/60 px-3 py-2 text-rose-200">
+            <div className="rounded border border-[#4a232d] bg-[#29161b] px-3 py-2 text-[#f06e84]">
               {errorMsg}
             </div>
           )}
 
-          <div className="rounded border border-[#232838] bg-[#0b0d12] overflow-hidden">
-            <div className="px-3 py-2 border-b border-[#232838] flex items-center justify-between text-slate-300">
-              <span>待导出片段明细 ({preview?.items.length ?? 0} 个)</span>
-              <span className="font-mono text-slate-400">
+          <div className="rounded border border-[var(--border)] bg-[var(--ground)] overflow-hidden">
+            <div className="px-3 py-2 border-b border-[var(--border)] flex items-center justify-between text-[var(--text)]">
+              <span className="tabular-nums">待导出片段明细 ({preview?.items.length ?? 0} 个)</span>
+              <span className="text-[var(--faint)] tabular-nums">
                 视频 {preview?.video_codec ?? videoCodec} / 音频 {preview?.audio_codec ?? audioCodec}
               </span>
             </div>
             {isLoading ? (
-              <div className="p-4 text-slate-400">生成预览清单...</div>
+              <div className="p-4 text-[var(--faint)]">生成预览清单...</div>
             ) : (
-              <div className="max-h-56 overflow-y-auto divide-y divide-[#1a1f2c]">
+              <div className="max-h-56 overflow-y-auto divide-y divide-[var(--rule)]">
                 {(preview?.items ?? []).map((item, idx) => (
                   <div key={item.edit_segment_id} className="px-3 py-2 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-slate-200 font-medium truncate">
+                      <div className="text-white font-medium truncate">
                         {idx + 1}. {item.title}
                         {item.conflict_exists && (
-                          <span className="ml-2 text-[10px] text-amber-300">[存在同名]</span>
+                          <span className="ml-2 text-[11px] text-[#ebb44c]">[存在同名]</span>
                         )}
                       </div>
-                      <div className="text-[11px] font-mono text-slate-400 truncate">
-                        目录 B / {item.relative_output_path}
+                      <div className="text-[11px] text-[var(--faint)] truncate">
+                        切片目录 / {item.relative_output_path}
                       </div>
                     </div>
-                    <div className="text-right font-mono text-slate-300 tabular-nums shrink-0">
+                    <div className="text-right text-[var(--muted)] tabular-nums shrink-0">
                       <div>
                         {formatDuration(item.start_ms)} – {formatDuration(item.end_ms)}
                       </div>
-                      <div className="text-[11px] text-slate-500">
+                      <div className="text-[11px] text-[var(--faint)]">
                         时长 {formatDuration(item.duration_ms)}
                       </div>
                     </div>
@@ -211,13 +212,13 @@ export function ExportConfirmModal({
           </div>
         </div>
 
-        <div className="px-5 py-3.5 border-t border-[#232838] flex items-center justify-between text-xs">
-          <span className="text-slate-400">不会修改或覆盖原始录制文件（目录 A 只读）</span>
+        <div className="px-5 py-3.5 border-t border-[var(--border)] flex items-center justify-between text-xs">
+          <span className="text-[var(--faint)]">不会修改或覆盖原始录制文件（录制目录只读）</span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="rounded border border-[#2a3145] px-3 py-1.5 text-slate-300 hover:bg-[#1a202e]"
+              className="h-8 rounded-md border border-[var(--control)] bg-[var(--raised)] px-3 text-[var(--text)] hover:bg-[var(--active)]"
             >
               取消
             </button>
@@ -225,7 +226,7 @@ export function ExportConfirmModal({
               type="button"
               disabled={!preview || preview.items.length === 0 || exportMutation.isPending}
               onClick={() => exportMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded bg-emerald-500 px-4 py-1.5 font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+              className="h-8 inline-flex items-center gap-1.5 rounded-md bg-[var(--primary-bg)] px-4 font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)] disabled:opacity-40 tabular-nums"
             >
               <CheckCircle2 className="h-4 w-4" />
               {exportMutation.isPending ? "派发任务中..." : `确认开始导出 (${preview?.items.length ?? 0})`}

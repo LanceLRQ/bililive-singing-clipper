@@ -1,8 +1,12 @@
 from pathlib import Path
 
 from app.ai.pipeline import resolve_device
-from app.ai.postprocess import fuse_predictions, merge_window_predictions
-from app.ai.types import WindowPrediction
+from app.ai.postprocess import (
+    build_dense_singing_clusters,
+    fuse_predictions,
+    merge_window_predictions,
+)
+from app.ai.types import DetectionSegmentDraft, WindowPrediction
 from app.db.models import ExportJob, ProjectStatus
 from app.services.analysis_service import (
     compare_analysis_runs,
@@ -136,6 +140,79 @@ def test_fuse_and_merge_covers_bgm_speech_acapella_pauses_and_alternation():
     assert [d.label for d in drafts_combo] == ["speech", "singing", "singing_acapella"]
 
 
+def test_build_dense_singing_clusters_merges_interludes_splits_speech_and_filters_short_blips():
+    def _seg(start_ms: int, end_ms: int, label: str = "singing") -> DetectionSegmentDraft:
+        return DetectionSegmentDraft(
+            start_ms=start_ms,
+            end_ms=end_ms,
+            label=label,
+            confidence=0.88,
+            model_name="mock-smad",
+            needs_review=False,
+        )
+
+    detections = [
+        # 1. Isolated short singing blips (< 120s default) separated by chat -> ignored
+        _seg(10_000, 14_000, "singing"),
+        _seg(14_000, 40_000, "speech"),
+        _seg(40_000, 115_000, "singing"),
+        _seg(115_000, 140_000, "speech"),
+        # 2. Dense singing block (~140s) with short interlude & brief speech -> 1 cluster
+        _seg(140_000, 185_000, "singing"),
+        _seg(185_000, 191_000, "speech"),
+        _seg(191_000, 215_000, "instrumental"),
+        _seg(215_000, 280_000, "singing"),
+        # Sustained 30s chat between songs -> forces split
+        _seg(280_000, 310_000, "speech"),
+        # 3. Overlong cluster (> 300s): 200s + 14s speech/gap + 190s -> split into 2 segments
+        _seg(320_000, 440_000, "singing"),
+        _seg(440_000, 445_000, "speech"),
+        _seg(445_000, 520_000, "singing"),
+        _seg(520_000, 528_000, "speech"),
+        _seg(528_000, 534_000, "instrumental"),
+        _seg(534_000, 724_000, "singing"),
+        # Sustained 30s chat
+        _seg(724_000, 754_000, "speech"),
+        # 4. Single continuous 420s acapella span -> balanced split into two 210s clips
+        _seg(760_000, 1_180_000, "singing_acapella"),
+    ]
+
+    clusters = build_dense_singing_clusters(detections)
+    assert len(clusters) == 5
+
+    # Default bounds [120s, 300s] strictly enforced on every generated clip
+    for c in clusters:
+        assert 120_000 <= (c.end_ms - c.start_ms) <= 300_000
+
+    assert clusters[0].start_ms == 140_000
+    assert clusters[0].end_ms == 280_000
+    assert clusters[0].label == "singing"
+
+    # Overlong block split at natural speech+instrumental gap [520_000..534_000]
+    assert clusters[1].start_ms == 320_000
+    assert clusters[1].end_ms == 520_000
+    assert clusters[2].start_ms == 534_000
+    assert clusters[2].end_ms == 724_000
+
+    # Single 420s acapella block split into two equal 210s parts
+    assert clusters[3].start_ms == 760_000
+    assert clusters[3].end_ms == 970_000
+    assert clusters[3].label == "singing_acapella"
+    assert clusters[4].start_ms == 970_000
+    assert clusters[4].end_ms == 1_180_000
+    assert clusters[4].label == "singing_acapella"
+
+    # Custom narrower bounds (60s..180s) allow shorter cluster [40s..115s]
+    custom = build_dense_singing_clusters(
+        detections[:9],
+        min_cluster_span_ms=60_000,
+        max_cluster_span_ms=180_000,
+    )
+    assert len(custom) == 2
+    assert custom[0].start_ms == 40_000
+    assert custom[0].end_ms == 115_000
+
+
 def test_resolve_device_falls_back_to_cpu_gracefully():
     assert resolve_device("cpu") == "cpu"
     assert resolve_device("auto") in ("cuda", "cpu")
@@ -156,8 +233,10 @@ def test_analysis_cache_reuse_invalidation_and_reanalyze_preserves_edits(
 
     singing_win = {"scores": _smad_scores(0.90, 0.05, 0.03, 0.02)}
     speech_win = {"scores": _smad_scores(0.05, 0.85, 0.05, 0.05)}
-    script_v1 = [singing_win, singing_win, singing_win]
-    script_v2 = [singing_win, singing_win, speech_win, singing_win, singing_win]
+    # v1: 1 dense singing region (32 * 4s = 128s >= 120s)
+    script_v1 = [singing_win] * 32
+    # v2: 2 dense singing regions separated by 24s continuous speech
+    script_v2 = [singing_win] * 32 + [speech_win] * 6 + [singing_win] * 32
 
     smad_v1 = ScriptedSmadAdapter(script_v1)
     ast_v1 = ScriptedAstAdapter()
@@ -170,7 +249,7 @@ def test_analysis_cache_reuse_invalidation_and_reanalyze_preserves_edits(
         from app.db.models import EditSegment, Project, SourceFile
 
         sf = db.query(SourceFile).filter(SourceFile.relative_path == "bravo.flv").one()
-        sf.duration_ms = 20_000
+        sf.duration_ms = 280_000
         db.commit()
 
         run1, reused1, _ = start_project_analysis(

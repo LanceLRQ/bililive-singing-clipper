@@ -30,6 +30,8 @@ class DirectorySettingsPayload(BaseModel):
         "smad_plus_ast_selective", "smad_only", "smad_plus_ast_full"
     ] | None = None
     ai_device_preference: Literal["auto", "cuda", "cpu"] | None = None
+    auto_clip_min_duration_sec: int | None = Field(default=None, ge=30, le=3600)
+    auto_clip_max_duration_sec: int | None = Field(default=None, ge=60, le=7200)
 
 
 class SettingsOut(BaseModel):
@@ -43,6 +45,8 @@ class SettingsOut(BaseModel):
     export_conflict_policy: str
     ai_model_profile: str
     ai_device_preference: str
+    auto_clip_min_duration_sec: int = 120
+    auto_clip_max_duration_sec: int = 300
 
 
 class ValidateDirRequest(BaseModel):
@@ -287,6 +291,11 @@ class StartAnalysisResponse(BaseModel):
     run: AnalysisRunOut
     reused_cache: bool
     message: str
+
+
+class RestoreEditsRequest(BaseModel):
+    min_duration_sec: int | None = Field(default=None, ge=30, le=3600)
+    max_duration_sec: int | None = Field(default=None, ge=60, le=7200)
 
 
 class AnalysisCompareSummary(BaseModel):

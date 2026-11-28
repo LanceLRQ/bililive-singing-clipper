@@ -132,8 +132,8 @@ export function VideoPlayer({
   };
 
   return (
-    <div className="rounded-lg border border-[#232838] bg-[#0e1118] overflow-hidden">
-      <div className="relative w-full aspect-video bg-black">
+    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+      <div className="relative w-full aspect-video max-h-[44vh] bg-black flex items-center justify-center">
         <video
           ref={videoRef}
           title={title}
@@ -172,12 +172,12 @@ export function VideoPlayer({
       </div>
 
       {playerError && (
-        <div className="bg-rose-950/70 border-t border-rose-800/80 px-3 py-1.5 text-xs text-rose-200">
+        <div className="bg-[#29161b] border-t border-[#4a232d] px-3 py-1.5 text-xs text-[#f06e84]">
           {playerError}
         </div>
       )}
 
-      <div className="border-t border-[#232838] bg-[#13161f] px-3 py-2.5 space-y-2">
+      <div className="border-t border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 space-y-2">
         <input
           type="range"
           min={0}
@@ -185,15 +185,16 @@ export function VideoPlayer({
           step={0.1}
           value={Math.min(currentTime, effectiveDuration > 0 ? effectiveDuration : 100)}
           onChange={(e) => seekTo(Number(e.target.value))}
-          className="w-full h-1.5 accent-amber-500 cursor-pointer"
+          aria-label="播放进度"
+          className="w-full h-1.5 accent-[#e8a23b] cursor-pointer"
         />
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={togglePlay}
-              className="inline-flex items-center gap-1 rounded bg-amber-500 px-2.5 py-1 font-medium text-slate-950 hover:bg-amber-400"
+              className="h-7 inline-flex items-center gap-1 rounded-md bg-[var(--primary-bg)] px-2.5 font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)] transition-colors"
             >
               {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
               {playing ? "暂停" : "播放"}
@@ -201,48 +202,50 @@ export function VideoPlayer({
             <button
               type="button"
               onClick={() => seekTo(currentTime - 15)}
-              className="rounded border border-[#2a3145] px-2 py-1 text-slate-300 hover:bg-[#1d2332]"
+              className="h-7 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)]"
             >
               -15s
             </button>
             <button
               type="button"
               onClick={() => seekTo(currentTime - 5)}
-              className="inline-flex items-center gap-0.5 rounded border border-[#2a3145] px-2 py-1 text-slate-300 hover:bg-[#1d2332]"
+              className="h-7 inline-flex items-center gap-0.5 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)]"
             >
               <RotateCcw className="h-3 w-3" /> 5s
             </button>
             <button
               type="button"
               onClick={() => seekTo(currentTime + 5)}
-              className="inline-flex items-center gap-0.5 rounded border border-[#2a3145] px-2 py-1 text-slate-300 hover:bg-[#1d2332]"
+              className="h-7 inline-flex items-center gap-0.5 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)]"
             >
               5s <RotateCw className="h-3 w-3" />
             </button>
             <button
               type="button"
               onClick={() => seekTo(currentTime + 15)}
-              className="rounded border border-[#2a3145] px-2 py-1 text-slate-300 hover:bg-[#1d2332]"
+              className="h-7 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)]"
             >
               +15s
             </button>
-            <span className="ml-2 font-mono text-slate-200 tabular-nums">
-              {formatDuration(currentTime * 1000)} / {formatDuration(effectiveDuration * 1000)}
+            <span className="ml-1.5 text-[var(--text)] tabular-nums">
+              {formatDuration(currentTime * 1000)}{" "}
+              <span className="text-[var(--faint)]">/ {formatDuration(effectiveDuration * 1000)}</span>
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <form onSubmit={handleJumpSubmit} className="flex items-center gap-1">
               <input
                 type="text"
                 value={jumpInput}
                 onChange={(e) => setJumpInput(e.target.value)}
                 placeholder="HH:MM:SS"
-                className="w-24 rounded border border-[#2a3145] bg-[#0b0d12] px-2 py-1 text-xs font-mono text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                aria-label="跳转时间戳"
+                className="h-7 w-24 rounded-md border border-[var(--control)] bg-[var(--ground)] px-2 text-xs text-[var(--text)] placeholder-[#8e8e95] tabular-nums focus:border-[var(--accent)] focus:outline-none"
               />
               <button
                 type="submit"
-                className="rounded border border-[#2a3145] px-2 py-1 text-slate-300 hover:bg-[#1d2332]"
+                className="h-7 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)]"
               >
                 跳转
               </button>
@@ -251,7 +254,8 @@ export function VideoPlayer({
             <select
               value={playbackRate}
               onChange={(e) => handleRateChange(Number(e.target.value))}
-              className="rounded border border-[#2a3145] bg-[#0b0d12] px-2 py-1 text-slate-200"
+              aria-label="播放倍速"
+              className="h-7 rounded-md border border-[var(--control)] bg-[var(--ground)] px-2 text-[var(--text)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
             >
               {SPEED_OPTIONS.map((rate) => (
                 <option key={rate} value={rate}>

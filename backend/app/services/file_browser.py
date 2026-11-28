@@ -161,7 +161,7 @@ def list_directory_entries(
             )
         )
 
-    root_label = "目录 A (录制资源)" if kind == "recordings" else "目录 B (切片导出)"
+    root_label = "录制目录" if kind == "recordings" else "切片目录"
     return FileBrowserResponse(
         kind=kind,
         current_path=normalized_rel,

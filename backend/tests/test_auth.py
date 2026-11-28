@@ -78,14 +78,27 @@ def test_admin_can_validate_browse_and_update_settings(admin_client, sandbox_env
     assert bad_val.status_code == 200
     assert bad_val.json()["valid"] is False
 
-    # Update to valid dir succeeds
+    # Update to valid dir succeeds and auto-clip bounds validate properly
+    bad_bounds = admin_client.put(
+        "/api/settings",
+        json={
+            "auto_clip_min_duration_sec": 320,
+            "auto_clip_max_duration_sec": 180,
+        },
+    )
+    assert bad_bounds.status_code == 400
+
     upd = admin_client.put(
         "/api/settings",
         json={
             "recording_dir": str(new_rec),
             "export_conflict_policy": "skip",
+            "auto_clip_min_duration_sec": 150,
+            "auto_clip_max_duration_sec": 360,
         },
     )
     assert upd.status_code == 200
     assert upd.json()["recording_dir"] == str(new_rec.resolve())
     assert upd.json()["export_conflict_policy"] == "skip"
+    assert upd.json()["auto_clip_min_duration_sec"] == 150
+    assert upd.json()["auto_clip_max_duration_sec"] == 360

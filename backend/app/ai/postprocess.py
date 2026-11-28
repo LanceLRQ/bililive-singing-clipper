@@ -1,4 +1,7 @@
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from app.ai.types import DetectionSegmentDraft, WindowPrediction
 from app.db.models import SegmentLabel
@@ -321,3 +324,211 @@ def merge_window_predictions(
         )
 
     return drafts
+
+
+@dataclass(frozen=True, slots=True)
+class _AnchorSpan:
+    start_ms: int
+    end_ms: int
+    label: str
+    detection_id: int | None
+
+
+@dataclass(slots=True)
+class DenseSingingCluster:
+    start_ms: int
+    end_ms: int
+    label: str
+    singing_duration_ms: int
+    segment_count: int
+    density: float
+    anchor_detection_id: int | None = None
+
+
+def _gap_speech_stats(
+    ordered: Sequence[Any], gap_start: int, gap_end: int
+) -> tuple[int, int]:
+    """Return `(total_speech_ms, max_single_speech_ms)` overlapping `[gap_start, gap_end]`."""
+    gap_speech_ms = 0
+    max_speech_ms = 0
+    for d in ordered:
+        d_start = int(d.start_ms)
+        d_end = int(d.end_ms)
+        if d_end <= gap_start:
+            continue
+        if d_start >= gap_end:
+            break
+        if d.label == SegmentLabel.SPEECH.value:
+            overlap = min(d_end, gap_end) - max(d_start, gap_start)
+            if overlap > 0:
+                gap_speech_ms += overlap
+                if overlap > max_speech_ms:
+                    max_speech_ms = overlap
+    return gap_speech_ms, max_speech_ms
+
+
+def _split_overlong_cluster(
+    cl: list[_AnchorSpan],
+    ordered: Sequence[Any],
+    min_ms: int,
+    max_ms: int,
+) -> list[list[_AnchorSpan]]:
+    """Split a cluster exceeding `max_ms` along natural breaks, keeping segments in [min, max]."""
+    start_ms = cl[0].start_ms
+    end_ms = cl[-1].end_ms
+    span_ms = end_ms - start_ms
+    if span_ms <= max_ms:
+        return [cl]
+
+    if len(cl) == 1:
+        n = math.ceil(span_ms / max_ms)
+        chunk = span_ms // n
+        item = cl[0]
+        if chunk < min_ms:
+            return [
+                [
+                    _AnchorSpan(
+                        start_ms=item.start_ms,
+                        end_ms=item.start_ms + max_ms,
+                        label=item.label,
+                        detection_id=item.detection_id,
+                    )
+                ]
+            ]
+        out: list[list[_AnchorSpan]] = []
+        for idx in range(n):
+            cs = item.start_ms + idx * chunk
+            ce = item.end_ms if idx == n - 1 else item.start_ms + (idx + 1) * chunk
+            out.append(
+                [
+                    _AnchorSpan(
+                        start_ms=cs,
+                        end_ms=ce,
+                        label=item.label,
+                        detection_id=item.detection_id,
+                    )
+                ]
+            )
+        return out
+
+    tier1: list[tuple[tuple[int, int], int]] = []
+    tier2: list[tuple[tuple[int, int], int]] = []
+    tier3: list[tuple[tuple[int, int], int]] = []
+    for i in range(1, len(cl)):
+        left_span = cl[i - 1].end_ms - start_ms
+        right_span = end_ms - cl[i].start_ms
+        gap_ms = max(0, cl[i].start_ms - cl[i - 1].end_ms)
+        sp_ms, _ = _gap_speech_stats(ordered, cl[i - 1].end_ms, cl[i].start_ms)
+        score = (sp_ms * 2 + gap_ms, -abs(left_span - right_span))
+        if min_ms <= left_span <= max_ms and right_span >= min_ms:
+            tier1.append((score, i))
+        elif min_ms <= left_span <= max_ms:
+            tier2.append((score, i))
+        elif left_span <= max_ms:
+            tier3.append((score, i))
+
+    for candidates in (tier1, tier2, tier3):
+        if candidates:
+            _, split_i = max(candidates)
+            return [cl[:split_i]] + _split_overlong_cluster(
+                cl[split_i:], ordered, min_ms, max_ms
+            )
+
+    return _split_overlong_cluster([cl[0]], ordered, min_ms, max_ms) + _split_overlong_cluster(
+        cl[1:], ordered, min_ms, max_ms
+    )
+
+
+def build_dense_singing_clusters(
+    detections: Sequence[Any],
+    *,
+    max_gap_ms: int = 45_000,
+    max_gap_speech_ms: int = 20_000,
+    max_single_speech_ms: int = 18_000,
+    min_cluster_span_ms: int = 120_000,
+    max_cluster_span_ms: int = 300_000,
+    min_singing_ms: int | None = None,
+    min_density: float = 0.35,
+) -> list[DenseSingingCluster]:
+    """Cluster dense singing detections into bounded `[min, max]` clip regions.
+
+    Bridges short instrumental breaks / intermittent speech misclassifications inside a song,
+    splits across sustained talk gaps or along natural breaks when exceeding `max_cluster_span_ms`,
+    and drops brief segments below `min_cluster_span_ms`.
+    """
+    safe_min_ms = max(1_000, int(min_cluster_span_ms))
+    safe_max_ms = max(safe_min_ms, int(max_cluster_span_ms))
+    effective_min_singing_ms = (
+        max(10_000, int(safe_min_ms * min_density))
+        if min_singing_ms is None
+        else min(int(min_singing_ms), safe_min_ms)
+    )
+
+    singing_labels = {SegmentLabel.SINGING.value, SegmentLabel.SINGING_ACAPELLA.value}
+    ordered = sorted(detections, key=lambda d: (int(d.start_ms), int(d.end_ms)))
+    singing = [
+        _AnchorSpan(
+            start_ms=int(d.start_ms),
+            end_ms=int(d.end_ms),
+            label=str(d.label),
+            detection_id=getattr(d, "id", None),
+        )
+        for d in ordered
+        if d.label in singing_labels and int(d.end_ms) > int(d.start_ms)
+    ]
+    if not singing:
+        return []
+
+    clusters: list[list[_AnchorSpan]] = [[singing[0]]]
+    for cur in singing[1:]:
+        prev = clusters[-1][-1]
+        gap_start = prev.end_ms
+        gap_end = cur.start_ms
+        gap_ms = max(0, gap_end - gap_start)
+        if gap_ms > max_gap_ms:
+            clusters.append([cur])
+            continue
+
+        gap_speech_ms, max_speech_ms = _gap_speech_stats(ordered, gap_start, gap_end)
+        if gap_speech_ms <= max_gap_speech_ms and max_speech_ms <= max_single_speech_ms:
+            clusters[-1].append(cur)
+        else:
+            clusters.append([cur])
+
+    result: list[DenseSingingCluster] = []
+    for cl in clusters:
+        for sub in _split_overlong_cluster(cl, ordered, safe_min_ms, safe_max_ms):
+            start_ms = sub[0].start_ms
+            end_ms = sub[-1].end_ms
+            span_ms = end_ms - start_ms
+            singing_ms = sum(d.end_ms - d.start_ms for d in sub)
+            density = singing_ms / max(1, span_ms)
+            if (
+                safe_min_ms <= span_ms <= safe_max_ms
+                and singing_ms >= effective_min_singing_ms
+                and density >= min_density
+            ):
+                aca_ms = sum(
+                    d.end_ms - d.start_ms
+                    for d in sub
+                    if d.label == SegmentLabel.SINGING_ACAPELLA.value
+                )
+                label = (
+                    SegmentLabel.SINGING_ACAPELLA.value
+                    if aca_ms > singing_ms / 2
+                    else SegmentLabel.SINGING.value
+                )
+                result.append(
+                    DenseSingingCluster(
+                        start_ms=start_ms,
+                        end_ms=end_ms,
+                        label=label,
+                        singing_duration_ms=singing_ms,
+                        segment_count=len(sub),
+                        density=round(density, 4),
+                        anchor_detection_id=sub[0].detection_id,
+                    )
+                )
+
+    return result
+
