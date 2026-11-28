@@ -41,51 +41,55 @@ export const PROJECT_STATUS_META: Record<
 > = {
   unanalyzed: {
     label: "未分析",
-    badgeClass: "bg-[#1b1b1f] text-[#b0b0b6] border-[#2d2d34]",
+    badgeClass:
+      "bg-[var(--pill-neutral-bg)] text-[var(--pill-neutral-fg)] border-[var(--pill-neutral-border)]",
   },
   queued_analysis: {
     label: "等待分析",
-    badgeClass: "bg-[#132230] text-[#7ec2f5] border-[#223e57]",
+    badgeClass: "bg-[var(--info-bg)] text-[var(--info-fg)] border-[var(--info-border)]",
   },
   analyzing: {
     label: "分析中",
-    badgeClass: "bg-[#2b2212] text-[#ebb44c] border-[#4c3c1d]",
+    badgeClass: "bg-[var(--warn-bg)] text-[var(--warn-fg)] border-[var(--warn-border)]",
   },
   analyzed: {
     label: "分析完成",
-    badgeClass: "bg-[#14261c] text-[#57d18c] border-[#214230]",
+    badgeClass: "bg-[var(--ok-bg)] text-[var(--ok-fg)] border-[var(--ok-border)]",
   },
   analysis_failed: {
     label: "分析失败",
-    badgeClass: "bg-[#29161b] text-[#f06e84] border-[#4a232d]",
+    badgeClass:
+      "bg-[var(--danger-surface)] text-[var(--danger-fg)] border-[var(--danger-border)]",
   },
   pending_review: {
     label: "待人工复核",
-    badgeClass: "bg-[#2b2212] text-[#ebb44c] border-[#4c3c1d]",
+    badgeClass: "bg-[var(--warn-bg)] text-[var(--warn-fg)] border-[var(--warn-border)]",
   },
   confirmed: {
     label: "已确认切片区间",
-    badgeClass: "bg-[#132826] text-[#4ecdc4] border-[#204542]",
+    badgeClass: "bg-[var(--teal-bg)] text-[var(--teal-fg)] border-[var(--teal-border)]",
   },
   queued_export: {
     label: "等待导出",
-    badgeClass: "bg-[#132230] text-[#7ec2f5] border-[#223e57]",
+    badgeClass: "bg-[var(--info-bg)] text-[var(--info-fg)] border-[var(--info-border)]",
   },
   exporting: {
     label: "导出中",
-    badgeClass: "bg-[#2b2212] text-[#ebb44c] border-[#4c3c1d]",
+    badgeClass: "bg-[var(--warn-bg)] text-[var(--warn-fg)] border-[var(--warn-border)]",
   },
   exported: {
     label: "导出完成",
-    badgeClass: "bg-[#14261c] text-[#57d18c] border-[#214230]",
+    badgeClass: "bg-[var(--ok-bg)] text-[var(--ok-fg)] border-[var(--ok-border)]",
   },
   export_failed: {
     label: "导出失败",
-    badgeClass: "bg-[#29161b] text-[#f06e84] border-[#4a232d]",
+    badgeClass:
+      "bg-[var(--danger-surface)] text-[var(--danger-fg)] border-[var(--danger-border)]",
   },
   cancelled: {
     label: "已取消",
-    badgeClass: "bg-[#1b1b1f] text-[#b0b0b6] border-[#2d2d34]",
+    badgeClass:
+      "bg-[var(--pill-neutral-bg)] text-[var(--pill-neutral-fg)] border-[var(--pill-neutral-border)]",
   },
 };
 
@@ -96,27 +100,28 @@ export const SEGMENT_LABEL_META: Record<
   singing: {
     label: "唱歌",
     color: "#e8a23b",
-    badgeClass: "bg-[#2b2212] text-[#ebb44c] border-[#4c3c1d]",
+    badgeClass: "bg-[var(--warn-bg)] text-[var(--warn-fg)] border-[var(--warn-border)]",
   },
   singing_acapella: {
     label: "清唱",
     color: "#2fa8a0",
-    badgeClass: "bg-[#132826] text-[#4ecdc4] border-[#204542]",
+    badgeClass: "bg-[var(--teal-bg)] text-[var(--teal-fg)] border-[var(--teal-border)]",
   },
   instrumental: {
     label: "伴奏",
     color: "#5ea8dc",
-    badgeClass: "bg-[#132230] text-[#7ec2f5] border-[#223e57]",
+    badgeClass: "bg-[var(--info-bg)] text-[var(--info-fg)] border-[var(--info-border)]",
   },
   speech: {
     label: "说话",
     color: "#767680",
-    badgeClass: "bg-[#1b1b1f] text-[#b0b0b6] border-[#2d2d34]",
+    badgeClass:
+      "bg-[var(--pill-neutral-bg)] text-[var(--pill-neutral-fg)] border-[var(--pill-neutral-border)]",
   },
   unknown: {
     label: "待复核",
     color: "#d9a441",
-    badgeClass: "bg-[#2b2212] text-[#ebb44c] border-[#4c3c1d]",
+    badgeClass: "bg-[var(--warn-bg)] text-[var(--warn-fg)] border-[var(--warn-border)]",
   },
 };
 

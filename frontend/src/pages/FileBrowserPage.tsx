@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
+  ChevronDown,
   ChevronRight,
   FileVideo,
   Folder,
@@ -12,8 +13,33 @@ import {
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
+import type { FileEntry } from "@/api/types";
 import { StatusBadge } from "@/components/StatusBadge";
 import { formatBytes, formatDateTime, formatDuration } from "@/lib/format";
+import {
+  formatRecordedTime,
+  formatTimeGroupHeader,
+  groupItemsByTime,
+  type TimeGroupMode,
+} from "@/lib/recordingGroup";
+
+const FILE_GROUP_STORAGE_KEY = "bsc.files.groupMode";
+
+const GROUP_MODE_OPTIONS: { value: TimeGroupMode; label: string }[] = [
+  { value: "day", label: "按天" },
+  { value: "week", label: "按周" },
+  { value: "month", label: "按月" },
+  { value: "none", label: "列表" },
+];
+
+const ACTIVE_STATUSES = new Set(["queued_analysis", "analyzing", "queued_export", "exporting"]);
+
+function getInitialGroupMode(): TimeGroupMode {
+  if (typeof window === "undefined") return "day";
+  const raw = window.localStorage.getItem(FILE_GROUP_STORAGE_KEY);
+  if (raw === "day" || raw === "week" || raw === "month" || raw === "none") return raw;
+  return "day";
+}
 
 export function FileBrowserPage() {
   const navigate = useNavigate();
@@ -21,12 +47,23 @@ export function FileBrowserPage() {
 
   const [currentPath, setCurrentPath] = useState("");
   const [search, setSearch] = useState("");
-  const [sortBy, setSortBy] = useState<"name" | "size" | "mtime">("name");
-  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
+  const [sortBy, setSortBy] = useState<"recorded_at" | "name" | "size" | "mtime">("recorded_at");
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
+  const [groupMode, setGroupMode] = useState<TimeGroupMode>(getInitialGroupMode);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [onlySupported, setOnlySupported] = useState(true);
   const [page, setPage] = useState(1);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [banner, setBanner] = useState<string | null>(null);
+
+  const updateGroupMode = (mode: TimeGroupMode) => {
+    setGroupMode(mode);
+    window.localStorage.setItem(FILE_GROUP_STORAGE_KEY, mode);
+  };
+
+  const toggleGroupCollapsed = (key: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: [
@@ -47,8 +84,15 @@ export function FileBrowserPage() {
         sort_order: sortOrder,
         only_supported: onlySupported,
         page,
-        page_size: 50,
+        page_size: 100,
       }),
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      const hasActive = items.some(
+        (i) => i.project_status !== null && ACTIVE_STATUSES.has(i.project_status)
+      );
+      return hasActive ? 3000 : false;
+    },
   });
 
   const createBatchMutation = useMutation({
@@ -121,14 +165,37 @@ export function FileBrowserPage() {
     },
   });
 
-  const videoItems = (data?.items ?? []).filter(
-    (item) => item.entry_type === "file" && item.is_supported_media
+  const items = useMemo(() => data?.items ?? [], [data?.items]);
+  const dirItems = useMemo(() => items.filter((item) => item.entry_type === "dir"), [items]);
+  const fileItems = useMemo(() => items.filter((item) => item.entry_type === "file"), [items]);
+  const videoItems = useMemo(
+    () => fileItems.filter((item) => item.is_supported_media),
+    [fileItems]
+  );
+
+  const timeGroups = useMemo(
+    () => groupItemsByTime(fileItems, (item) => item.parsed?.recorded_date, groupMode),
+    [fileItems, groupMode]
   );
 
   const toggleSelect = (relPath: string) => {
     setSelectedPaths((prev) =>
       prev.includes(relPath) ? prev.filter((p) => p !== relPath) : [...prev, relPath]
     );
+  };
+
+  const toggleSelectGroup = (groupItems: FileEntry[]) => {
+    const paths = groupItems.filter((i) => i.is_supported_media).map((i) => i.relative_path);
+    if (paths.length === 0) return;
+    const allSelected = paths.every((p) => selectedPaths.includes(p));
+    setSelectedPaths((prev) => {
+      if (allSelected) {
+        const drop = new Set(paths);
+        return prev.filter((p) => !drop.has(p));
+      }
+      const merged = new Set([...prev, ...paths]);
+      return Array.from(merged);
+    });
   };
 
   const toggleSelectAllVisible = () => {
@@ -142,17 +209,207 @@ export function FileBrowserPage() {
     setCurrentPath(path);
     setPage(1);
     setSelectedPaths([]);
+    setCollapsedGroups({});
   };
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
+
+  const renderDesktopDirRow = (item: FileEntry) => (
+    <tr key={item.relative_path} className="hover:bg-[var(--raised)] transition-colors">
+      <td className="px-3 py-3" />
+      <td className="px-3 py-3 max-w-sm">
+        <button
+          type="button"
+          onClick={() => enterDir(item.relative_path)}
+          className="flex items-center gap-2 text-[var(--text)] hover:text-[var(--accent)] font-medium text-left min-w-0"
+          title={item.name}
+        >
+          <Folder className="h-4 w-4 text-[var(--accent)] shrink-0" />
+          <span className="truncate">{item.parsed?.streamer_name || item.name}</span>
+          {item.parsed?.matched && item.parsed.room_id && (
+            <span className="rounded bg-[var(--raised)] border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--faint)] tabular-nums shrink-0">
+              房间 {item.parsed.room_id}
+            </span>
+          )}
+        </button>
+      </td>
+      <td className="px-3 py-3 text-[var(--faint)] whitespace-nowrap">文件夹</td>
+      <td className="px-3 py-3 text-right text-[var(--muted)] whitespace-nowrap">—</td>
+      <td className="px-3 py-3 text-right text-[var(--faint)] tabular-nums whitespace-nowrap">
+        {formatDateTime(item.mtime)}
+      </td>
+      <td className="px-3 py-3 whitespace-nowrap" />
+      <td className="px-3 py-3 text-right whitespace-nowrap" />
+    </tr>
+  );
+
+  const renderDesktopFileRow = (item: FileEntry) => {
+    const checked = selectedPaths.includes(item.relative_path);
+    const parsed = item.parsed;
+    const isParsed = Boolean(parsed?.matched);
+    const displayTitle = (isParsed && parsed?.stream_title) || item.name;
+    const clockLabel = isParsed
+      ? formatRecordedTime(parsed?.recorded_at, parsed?.recorded_date, groupMode)
+      : "";
+
+    return (
+      <tr key={item.relative_path} className="hover:bg-[var(--raised)] transition-colors">
+        <td className="px-3 py-3">
+          {item.is_supported_media && (
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={() => toggleSelect(item.relative_path)}
+              aria-label={`选择 ${item.name}`}
+              className="accent-[var(--accent)]"
+            />
+          )}
+        </td>
+        <td className="px-3 py-3 max-w-md">
+          <div className="flex items-center gap-2 text-[var(--text)] min-w-0">
+            <FileVideo className="h-4 w-4 text-[var(--info-fg)] shrink-0" />
+            <span className="font-medium truncate" title={item.name}>
+              {displayTitle}
+            </span>
+            {item.extension && (
+              <span className="rounded bg-[var(--raised)] border border-[var(--border)] px-1.5 py-0.5 text-[11px] uppercase text-[var(--faint)] shrink-0">
+                {item.extension}
+              </span>
+            )}
+          </div>
+          {isParsed && (
+            <div className="pl-6 mt-0.5 text-xs text-[var(--faint)] flex items-center gap-2 min-w-0">
+              {clockLabel && <span className="tabular-nums shrink-0 text-[var(--muted)]">{clockLabel}</span>}
+              {parsed?.streamer_name && <span className="shrink-0">{parsed.streamer_name}</span>}
+              {!parsed?.streamer_name && parsed?.room_id && (
+                <span className="shrink-0 tabular-nums">房间 {parsed.room_id}</span>
+              )}
+              <span className="truncate opacity-80" title={item.name}>
+                {item.name}
+              </span>
+            </div>
+          )}
+        </td>
+        <td className="px-3 py-3 text-[var(--faint)] tabular-nums whitespace-nowrap">
+          {item.duration_ms !== null
+            ? `${formatDuration(item.duration_ms)} · ${
+                item.width && item.height ? `${item.width}x${item.height}` : "-"
+              } · ${item.video_codec ?? "-"}`
+            : "未探测"}
+        </td>
+        <td className="px-3 py-3 text-right text-[var(--muted)] tabular-nums whitespace-nowrap">
+          {formatBytes(item.size)}
+        </td>
+        <td
+          className="px-3 py-3 text-right text-[var(--faint)] tabular-nums whitespace-nowrap"
+          title={
+            parsed?.recorded_at ? `文件修改时间：${formatDateTime(item.mtime)}` : undefined
+          }
+        >
+          {parsed?.recorded_at || formatDateTime(item.mtime)}
+        </td>
+        <td className="px-3 py-3 whitespace-nowrap">
+          <StatusBadge status={item.project_status} />
+        </td>
+        <td className="px-3 py-3 text-right whitespace-nowrap space-x-2">
+          {item.is_supported_media && (
+            <>
+              <button
+                type="button"
+                onClick={() => probeMutation.mutate(item.relative_path)}
+                disabled={probeMutation.isPending}
+                className="rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)]"
+              >
+                读取信息
+              </button>
+              {item.project_id ? (
+                <Link
+                  to={`/projects/${item.project_id}`}
+                  className="inline-block rounded border border-[var(--control)] bg-[var(--raised)] px-2.5 py-1 text-xs text-[var(--text)] hover:bg-[var(--active)]"
+                >
+                  打开工作区
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => createBatchMutation.mutate([item.relative_path])}
+                  className="rounded bg-[var(--primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)]"
+                >
+                  建档
+                </button>
+              )}
+            </>
+          )}
+        </td>
+      </tr>
+    );
+  };
+
+  const renderMobileFileRow = (item: FileEntry) => {
+    const checked = selectedPaths.includes(item.relative_path);
+    const parsed = item.parsed;
+    const isParsed = Boolean(parsed?.matched);
+    const displayTitle = (isParsed && parsed?.stream_title) || item.name;
+    const timeHint = isParsed
+      ? formatRecordedTime(parsed?.recorded_at, parsed?.recorded_date, groupMode)
+      : formatDateTime(item.mtime);
+
+    return (
+      <div key={item.relative_path} className="px-3.5 py-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          {item.is_supported_media && (
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={() => toggleSelect(item.relative_path)}
+              aria-label={`选择 ${item.name}`}
+              className="accent-[var(--accent)] shrink-0"
+            />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 text-[14px] text-[var(--text)]">
+              <FileVideo className="h-4 w-4 text-[var(--info-fg)] shrink-0" />
+              <span className="truncate font-medium">{displayTitle}</span>
+            </div>
+            <div className="text-xs text-[var(--faint)] mt-0.5 tabular-nums pl-6 truncate">
+              {timeHint && <span className="mr-1.5 text-[var(--muted)]">{timeHint} ·</span>}
+              {formatBytes(item.size)} ·{" "}
+              {item.duration_ms !== null ? formatDuration(item.duration_ms) : "未探测"}
+            </div>
+          </div>
+        </div>
+        {item.is_supported_media && (
+          <div className="flex items-center gap-2 shrink-0">
+            <StatusBadge status={item.project_status} />
+            {item.project_id ? (
+              <Link
+                to={`/projects/${item.project_id}`}
+                className="rounded border border-[var(--control)] bg-[var(--raised)] px-2.5 py-1 text-xs text-[var(--text)]"
+              >
+                打开
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => createBatchMutation.mutate([item.relative_path])}
+                className="rounded bg-[var(--primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--primary-ink)]"
+              >
+                建档
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-white">录制目录</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">录制目录</h1>
           <p className="text-[13px] text-[var(--faint)] mt-0.5 tabular-nums">
-            只读访问 · 共 {data?.total ?? 0} 项 · 支持 MP4 / FLV / MKV / MOV / AVI / TS / WebM
+            只读访问 · 共 {data?.total ?? 0} 项 · 自动解析录播文件名并支持按时间分组
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[13px]">
@@ -186,12 +443,12 @@ export function FileBrowserPage() {
       </div>
 
       {banner && (
-        <div className="rounded-md border border-[#4c3c1d] bg-[#2b2212] px-3.5 py-2 text-[13px] text-[#ebb44c] flex items-center justify-between gap-2">
+        <div className="rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-2 text-[13px] text-[var(--warn-fg)] flex items-center justify-between gap-2">
           <span>{banner}</span>
           <button
             type="button"
             onClick={() => setBanner(null)}
-            className="text-white/80 hover:text-white shrink-0"
+            className="text-[var(--warn-fg)] hover:underline shrink-0"
           >
             关闭
           </button>
@@ -217,7 +474,7 @@ export function FileBrowserPage() {
                 onClick={() => enterDir(crumb.path)}
                 className={`rounded px-2 py-1 hover:bg-[var(--raised)] ${
                   idx === data.breadcrumbs.length - 1
-                    ? "text-white font-medium bg-[var(--active)]"
+                    ? "text-[var(--text)] font-medium bg-[var(--active)]"
                     : "text-[var(--muted)]"
                 }`}
               >
@@ -228,6 +485,27 @@ export function FileBrowserPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          <div
+            role="group"
+            aria-label="时间分组模式"
+            className="inline-flex rounded-md border border-[var(--control)] bg-[var(--ground)] p-0.5 text-xs"
+          >
+            {GROUP_MODE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => updateGroupMode(opt.value)}
+                className={`h-7 rounded px-2.5 transition-colors ${
+                  groupMode === opt.value
+                    ? "bg-[var(--active)] text-[var(--text)] font-medium"
+                    : "text-[var(--muted)] hover:text-[var(--text)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <div className="relative">
             <Search className="h-3.5 w-3.5 text-[var(--faint)] absolute left-2.5 top-2.5" />
             <input
@@ -237,21 +515,27 @@ export function FileBrowserPage() {
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder="搜索文件名..."
+              placeholder="搜索标题、日期或文件名..."
               aria-label="搜索录制文件名"
-              className="h-8 w-44 rounded-md border border-[var(--control)] bg-[var(--ground)] pl-8 pr-2.5 text-[13px] text-white placeholder-[#8e8e95] focus:border-[var(--accent)] focus:outline-none"
+              className="h-8 w-44 rounded-md border border-[var(--control)] bg-[var(--ground)] pl-8 pr-2.5 text-[13px] text-[var(--text)] placeholder-[var(--faint)] focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
+
           <select
             value={`${sortBy}:${sortOrder}`}
             onChange={(e) => {
-              const [sb, so] = e.target.value.split(":") as ["name" | "size" | "mtime", "asc" | "desc"];
+              const [sb, so] = e.target.value.split(":") as [
+                "recorded_at" | "name" | "size" | "mtime",
+                "asc" | "desc",
+              ];
               setSortBy(sb);
               setSortOrder(so);
             }}
             aria-label="排序方式"
             className="h-8 rounded-md border border-[var(--control)] bg-[var(--ground)] px-2.5 text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
           >
+            <option value="recorded_at:desc">录制时间 ↓</option>
+            <option value="recorded_at:asc">录制时间 ↑</option>
             <option value="name:asc">名称 ↑</option>
             <option value="name:desc">名称 ↓</option>
             <option value="mtime:desc">修改时间 ↓</option>
@@ -259,6 +543,7 @@ export function FileBrowserPage() {
             <option value="size:desc">文件大小 ↓</option>
             <option value="size:asc">文件大小 ↑</option>
           </select>
+
           <label className="inline-flex items-center gap-1.5 text-[var(--muted)] cursor-pointer select-none px-1">
             <input
               type="checkbox"
@@ -267,10 +552,11 @@ export function FileBrowserPage() {
                 setOnlySupported(e.target.checked);
                 setPage(1);
               }}
-              className="accent-[#e8a23b]"
+              className="accent-[var(--accent)]"
             />
             仅显示视频
           </label>
+
           <button
             type="button"
             onClick={() => refetch()}
@@ -285,14 +571,14 @@ export function FileBrowserPage() {
 
       <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
         {error ? (
-          <div className="p-6 text-sm text-[#f06e84]">
+          <div className="p-6 text-sm text-[var(--danger-fg)]">
             {error instanceof ApiError
               ? error.message
               : "读取录制目录失败，请确认管理员已在设置页面配置有效录制目录。"}
           </div>
         ) : isLoading ? (
           <div className="p-6 text-sm text-[var(--faint)]">正在读取服务端目录...</div>
-        ) : !data || data.items.length === 0 ? (
+        ) : !data || items.length === 0 ? (
           <div className="p-8 text-center text-sm text-[var(--faint)]">当前目录暂无匹配文件。</div>
         ) : (
           <>
@@ -310,182 +596,158 @@ export function FileBrowserPage() {
                         }
                         onChange={toggleSelectAllVisible}
                         aria-label="全选当前页视频"
-                        className="accent-[#e8a23b]"
+                        className="accent-[var(--accent)]"
                       />
                     </th>
-                    <th className="px-3 py-2.5 font-normal">名称</th>
+                    <th className="px-3 py-2.5 font-normal">名称 / 直播标题</th>
                     <th className="px-3 py-2.5 font-normal">规格 / 时长</th>
                     <th className="px-3 py-2.5 font-normal text-right">大小</th>
-                    <th className="px-3 py-2.5 font-normal text-right">修改时间</th>
+                    <th className="px-3 py-2.5 font-normal text-right">录制 / 修改时间</th>
                     <th className="px-3 py-2.5 font-normal">状态</th>
                     <th className="px-3 py-2.5 font-normal text-right">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--rule)]">
-                  {data.items.map((item) => {
-                    const isDir = item.entry_type === "dir";
-                    const checked = selectedPaths.includes(item.relative_path);
-                    return (
-                      <tr
-                        key={item.relative_path}
-                        className="hover:bg-[var(--raised)] transition-colors"
-                      >
-                        <td className="px-3 py-3">
-                          {!isDir && item.is_supported_media && (
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleSelect(item.relative_path)}
-                              aria-label={`选择 ${item.name}`}
-                              className="accent-[#e8a23b]"
-                            />
-                          )}
-                        </td>
-                        <td className="px-3 py-3 max-w-sm">
-                          {isDir ? (
-                            <button
-                              type="button"
-                              onClick={() => enterDir(item.relative_path)}
-                              className="flex items-center gap-2 text-white hover:text-[var(--accent)] font-medium text-left"
+                  {dirItems.map(renderDesktopDirRow)}
+
+                  {groupMode !== "none" && fileItems.length > 0
+                    ? timeGroups.map((group) => {
+                        const isCollapsed = Boolean(collapsedGroups[group.key]);
+                        const groupLabel = formatTimeGroupHeader(groupMode, group.key);
+                        const groupTotalBytes = group.items.reduce((acc, i) => acc + i.size, 0);
+                        const selectableInGroup = group.items.filter((i) => i.is_supported_media);
+                        const selectedInGroup = selectableInGroup.filter((i) =>
+                          selectedPaths.includes(i.relative_path)
+                        ).length;
+                        const allGroupSelected =
+                          selectableInGroup.length > 0 &&
+                          selectedInGroup === selectableInGroup.length;
+                        const someGroupSelected =
+                          selectedInGroup > 0 && selectedInGroup < selectableInGroup.length;
+                        const sampleTitle = group.items.find(
+                          (i) => i.parsed?.stream_title
+                        )?.parsed?.stream_title;
+
+                        return (
+                          <Fragment key={`group-${group.key}`}>
+                            <tr
+                              className="bg-[var(--raised)] border-y border-[var(--border)]"
                             >
-                              <Folder className="h-4 w-4 text-[var(--accent)] shrink-0" />
-                              <span className="truncate">{item.name}</span>
-                            </button>
-                          ) : (
-                            <div className="flex items-center gap-2 text-[var(--text)] min-w-0">
-                              <FileVideo className="h-4 w-4 text-[#5ea8dc] shrink-0" />
-                              <span className="truncate">{item.name}</span>
-                              {item.extension && (
-                                <span className="rounded bg-[var(--raised)] border border-[var(--border)] px-1.5 py-0.5 text-[11px] uppercase text-[var(--faint)] shrink-0">
-                                  {item.extension}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-3 py-3 text-[var(--faint)] tabular-nums whitespace-nowrap">
-                          {isDir
-                            ? "文件夹"
-                            : item.duration_ms !== null
-                              ? `${formatDuration(item.duration_ms)} · ${
-                                  item.width && item.height ? `${item.width}x${item.height}` : "-"
-                                } · ${item.video_codec ?? "-"}`
-                              : "未探测"}
-                        </td>
-                        <td className="px-3 py-3 text-right text-[var(--muted)] tabular-nums whitespace-nowrap">
-                          {isDir ? "—" : formatBytes(item.size)}
-                        </td>
-                        <td className="px-3 py-3 text-right text-[var(--faint)] tabular-nums whitespace-nowrap">
-                          {formatDateTime(item.mtime)}
-                        </td>
-                        <td className="px-3 py-3 whitespace-nowrap">
-                          {!isDir && <StatusBadge status={item.project_status} />}
-                        </td>
-                        <td className="px-3 py-3 text-right whitespace-nowrap space-x-2">
-                          {!isDir && item.is_supported_media && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => probeMutation.mutate(item.relative_path)}
-                                disabled={probeMutation.isPending}
-                                className="rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-white hover:bg-[var(--raised)]"
-                              >
-                                读取信息
-                              </button>
-                              {item.project_id ? (
-                                <Link
-                                  to={`/projects/${item.project_id}`}
-                                  className="inline-block rounded border border-[var(--control)] bg-[var(--raised)] px-2.5 py-1 text-xs text-white hover:bg-[var(--active)]"
-                                >
-                                  打开项目
-                                </Link>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => createBatchMutation.mutate([item.relative_path])}
-                                  className="rounded bg-[var(--primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)]"
-                                >
-                                  建档
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                              <td colSpan={7} className="px-3 py-2">
+                                <div className="flex items-center justify-between gap-3 text-xs">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    {selectableInGroup.length > 0 && (
+                                      <input
+                                        type="checkbox"
+                                        checked={allGroupSelected}
+                                        ref={(el) => {
+                                          if (el) el.indeterminate = someGroupSelected;
+                                        }}
+                                        onChange={() => toggleSelectGroup(group.items)}
+                                        aria-label={`选择分组 ${groupLabel}`}
+                                        className="accent-[var(--accent)]"
+                                      />
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleGroupCollapsed(group.key)}
+                                      className="inline-flex items-center gap-1.5 font-medium text-[var(--text)] hover:text-[var(--accent)] min-w-0"
+                                    >
+                                      {isCollapsed ? (
+                                        <ChevronRight className="h-3.5 w-3.5 text-[var(--faint)] shrink-0" />
+                                      ) : (
+                                        <ChevronDown className="h-3.5 w-3.5 text-[var(--faint)] shrink-0" />
+                                      )}
+                                      <span>{groupLabel}</span>
+                                    </button>
+                                    {sampleTitle && (
+                                      <span className="hidden lg:inline text-[var(--faint)] truncate max-w-[280px]">
+                                        · {sampleTitle}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="text-[var(--faint)] tabular-nums shrink-0">
+                                    {group.items.length} 个文件 · {formatBytes(groupTotalBytes)}
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                            {!isCollapsed && group.items.map(renderDesktopFileRow)}
+                          </Fragment>
+                        );
+                      })
+                    : fileItems.map(renderDesktopFileRow)}
                 </tbody>
               </table>
             </div>
 
-            {/* Mobile two-line compact list */}
+            {/* Mobile grouped / flat compact list */}
             <div className="md:hidden divide-y divide-[var(--rule)]">
-              {data.items.map((item) => {
-                const isDir = item.entry_type === "dir";
-                const checked = selectedPaths.includes(item.relative_path);
-                return (
-                  <div key={item.relative_path} className="px-3.5 py-3 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      {!isDir && item.is_supported_media && (
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleSelect(item.relative_path)}
-                          aria-label={`选择 ${item.name}`}
-                          className="accent-[#e8a23b] shrink-0"
-                        />
-                      )}
-                      {isDir ? (
-                        <button
-                          type="button"
-                          onClick={() => enterDir(item.relative_path)}
-                          className="min-w-0 text-left flex-1"
-                        >
-                          <div className="flex items-center gap-2 text-[14px] font-medium text-white">
-                            <Folder className="h-4 w-4 text-[var(--accent)] shrink-0" />
-                            <span className="truncate">{item.name}</span>
-                          </div>
-                          <div className="text-xs text-[var(--faint)] mt-0.5 tabular-nums pl-6">
-                            文件夹 · {formatDateTime(item.mtime)}
-                          </div>
-                        </button>
-                      ) : (
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 text-[14px] text-white">
-                            <FileVideo className="h-4 w-4 text-[#5ea8dc] shrink-0" />
-                            <span className="truncate">{item.name}</span>
-                          </div>
-                          <div className="text-xs text-[var(--faint)] mt-0.5 tabular-nums pl-6">
-                            {formatBytes(item.size)} ·{" "}
-                            {item.duration_ms !== null ? formatDuration(item.duration_ms) : "未探测"}
-                          </div>
-                        </div>
-                      )}
+              {dirItems.map((item) => (
+                <div key={item.relative_path} className="px-3.5 py-3">
+                  <button
+                    type="button"
+                    onClick={() => enterDir(item.relative_path)}
+                    className="w-full text-left"
+                  >
+                    <div className="flex items-center gap-2 text-[14px] font-medium text-[var(--text)]">
+                      <Folder className="h-4 w-4 text-[var(--accent)] shrink-0" />
+                      <span className="truncate">{item.parsed?.streamer_name || item.name}</span>
                     </div>
-                    {!isDir && item.is_supported_media && (
-                      <div className="flex items-center gap-2 shrink-0">
-                        <StatusBadge status={item.project_status} />
-                        {item.project_id ? (
-                          <Link
-                            to={`/projects/${item.project_id}`}
-                            className="rounded border border-[var(--control)] bg-[var(--raised)] px-2.5 py-1 text-xs text-white"
-                          >
-                            打开
-                          </Link>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => createBatchMutation.mutate([item.relative_path])}
-                            className="rounded bg-[var(--primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--primary-ink)]"
-                          >
-                            建档
-                          </button>
-                        )}
+                    <div className="text-xs text-[var(--faint)] mt-0.5 tabular-nums pl-6">
+                      文件夹
+                      {item.parsed?.matched && item.parsed.room_id
+                        ? ` · 房间 ${item.parsed.room_id}`
+                        : ` · ${formatDateTime(item.mtime)}`}
+                    </div>
+                  </button>
+                </div>
+              ))}
+
+              {groupMode !== "none" && fileItems.length > 0
+                ? timeGroups.map((group) => {
+                    const isCollapsed = Boolean(collapsedGroups[group.key]);
+                    const groupLabel = formatTimeGroupHeader(groupMode, group.key);
+                    const selectableInGroup = group.items.filter((i) => i.is_supported_media);
+                    const allGroupSelected =
+                      selectableInGroup.length > 0 &&
+                      selectableInGroup.every((i) => selectedPaths.includes(i.relative_path));
+
+                    return (
+                      <div key={`mgroup-${group.key}`} className="divide-y divide-[var(--rule)]">
+                        <div className="bg-[var(--raised)] px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {selectableInGroup.length > 0 && (
+                              <input
+                                type="checkbox"
+                                checked={allGroupSelected}
+                                onChange={() => toggleSelectGroup(group.items)}
+                                aria-label={`选择分组 ${groupLabel}`}
+                                className="accent-[var(--accent)] shrink-0"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => toggleGroupCollapsed(group.key)}
+                              className="inline-flex items-center gap-1 font-medium text-[var(--text)] truncate"
+                            >
+                              {isCollapsed ? (
+                                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--faint)]" />
+                              ) : (
+                                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--faint)]" />
+                              )}
+                              <span className="truncate">{groupLabel}</span>
+                            </button>
+                          </div>
+                          <span className="text-[var(--faint)] tabular-nums shrink-0">
+                            {group.items.length} 个
+                          </span>
+                        </div>
+                        {!isCollapsed && group.items.map(renderMobileFileRow)}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
+                    );
+                  })
+                : fileItems.map(renderMobileFileRow)}
             </div>
           </>
         )}

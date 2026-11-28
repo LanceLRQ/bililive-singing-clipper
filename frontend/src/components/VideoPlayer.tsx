@@ -172,7 +172,7 @@ export function VideoPlayer({
       </div>
 
       {playerError && (
-        <div className="bg-[#29161b] border-t border-[#4a232d] px-3 py-1.5 text-xs text-[#f06e84]">
+        <div className="bg-[var(--danger-surface)] border-t border-[var(--danger-border)] px-3 py-1.5 text-xs text-[var(--danger-fg)]">
           {playerError}
         </div>
       )}
@@ -186,7 +186,7 @@ export function VideoPlayer({
           value={Math.min(currentTime, effectiveDuration > 0 ? effectiveDuration : 100)}
           onChange={(e) => seekTo(Number(e.target.value))}
           aria-label="播放进度"
-          className="w-full h-1.5 accent-[#e8a23b] cursor-pointer"
+          className="w-full h-1.5 accent-[var(--accent)] cursor-pointer"
         />
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -241,7 +241,7 @@ export function VideoPlayer({
                 onChange={(e) => setJumpInput(e.target.value)}
                 placeholder="HH:MM:SS"
                 aria-label="跳转时间戳"
-                className="h-7 w-24 rounded-md border border-[var(--control)] bg-[var(--ground)] px-2 text-xs text-[var(--text)] placeholder-[#8e8e95] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                className="h-7 w-24 rounded-md border border-[var(--control)] bg-[var(--ground)] px-2 text-xs text-[var(--text)] placeholder-[var(--faint)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
               />
               <button
                 type="submit"

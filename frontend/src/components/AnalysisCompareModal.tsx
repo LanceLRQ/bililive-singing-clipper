@@ -29,11 +29,11 @@ export function AnalysisCompareModal({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4">
       <div className="w-full max-w-4xl max-h-[85vh] flex flex-col rounded-lg border border-[var(--control)] bg-[var(--surface)]">
         <div className="px-4 py-3 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            <h2 className="text-sm font-semibold text-white">AI 识别版本对比</h2>
+            <h2 className="text-sm font-semibold text-[var(--text)]">AI 识别版本对比</h2>
             <div className="flex items-center gap-1.5 text-xs">
               <select
                 value={selectedBase}
@@ -66,7 +66,7 @@ export function AnalysisCompareModal({
             type="button"
             onClick={onClose}
             aria-label="关闭版本对比"
-            className="rounded p-1 text-[var(--faint)] hover:text-white"
+            className="rounded p-1 text-[var(--faint)] hover:text-[var(--text)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -80,7 +80,7 @@ export function AnalysisCompareModal({
               <div className="rounded-lg border border-[var(--border)] bg-[var(--ground)] grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[var(--border)]">
                 <div className="p-3.5 space-y-1">
                   <div className="text-[var(--faint)]">基准版本 v{data.base.version}</div>
-                  <div className="text-white font-medium tabular-nums">
+                  <div className="text-[var(--text)] font-medium tabular-nums">
                     唱歌 {data.base.singing_count} / 清唱 {data.base.acapella_count}
                   </div>
                   <div className="text-[var(--muted)] tabular-nums">
@@ -89,7 +89,7 @@ export function AnalysisCompareModal({
                 </div>
                 <div className="p-3.5 space-y-1">
                   <div className="text-[var(--faint)]">目标版本 v{data.target.version}</div>
-                  <div className="text-white font-medium tabular-nums">
+                  <div className="text-[var(--text)] font-medium tabular-nums">
                     唱歌 {data.target.singing_count} / 清唱 {data.target.acapella_count}
                   </div>
                   <div className="text-[var(--muted)] tabular-nums">
@@ -104,7 +104,7 @@ export function AnalysisCompareModal({
                       ? `+${data.delta_singing_count}`
                       : data.delta_singing_count}
                   </div>
-                  <div className="text-white tabular-nums">
+                  <div className="text-[var(--text)] tabular-nums">
                     时长差 {data.delta_singing_duration_ms >= 0 ? "+" : "-"}
                     {formatDuration(Math.abs(data.delta_singing_duration_ms))}
                   </div>
@@ -120,7 +120,7 @@ export function AnalysisCompareModal({
                     key={col.title}
                     className="rounded border border-[var(--border)] bg-[var(--ground)] overflow-hidden"
                   >
-                    <div className="px-3 py-2 border-b border-[var(--border)] font-medium text-white tabular-nums">
+                    <div className="px-3 py-2 border-b border-[var(--border)] font-medium text-[var(--text)] tabular-nums">
                       {col.title} ({col.list.length})
                     </div>
                     <div className="max-h-72 overflow-y-auto divide-y divide-[var(--rule)]">

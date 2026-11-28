@@ -5,6 +5,21 @@ export interface User {
   is_active: boolean;
 }
 
+export interface ParsedRecordingMeta {
+  matched: boolean;
+  room_id: string | null;
+  streamer_name: string | null;
+  stream_title: string | null;
+  recorded_at: string | null;
+  recorded_date: string | null;
+}
+
+export interface TestRecordingPatternResponse {
+  valid: boolean;
+  error: string | null;
+  parsed: ParsedRecordingMeta | null;
+}
+
 export interface SettingsData {
   can_manage_paths: boolean;
   recording_dir: string | null;
@@ -18,6 +33,8 @@ export interface SettingsData {
   ai_device_preference: "auto" | "cuda" | "cpu";
   auto_clip_min_duration_sec: number;
   auto_clip_max_duration_sec: number;
+  recording_filename_pattern: string;
+  recording_dir_pattern: string;
 }
 
 export interface ValidateDirResponse {
@@ -58,6 +75,7 @@ export interface FileEntry {
   last_analyzed_at: string | null;
   segment_count: number;
   export_count: number;
+  parsed?: ParsedRecordingMeta | null;
 }
 
 export interface FileBrowserResponse {
@@ -110,6 +128,7 @@ export interface ProjectSummary {
   edit_segment_count: number;
   confirmed_segment_count: number;
   export_job_count: number;
+  parsed?: ParsedRecordingMeta | null;
   created_at: string;
   updated_at: string;
 }

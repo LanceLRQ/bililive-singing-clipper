@@ -60,29 +60,114 @@ export function ProjectDetailPage() {
     toSavePayload,
   } = useTimelineStore();
 
-  const { data, isLoading, error } = useQuery({
+  const loadedProjectIdRef = useRef<number | null>(null);
+  const completionTrackerRef = useRef<{
+    projectId: number;
+    wasAnalysisActive: boolean;
+    wasExportActive: boolean;
+    latestCompletedRunId: number | null;
+  } | null>(null);
+
+  const { data, isLoading, error, dataUpdatedAt: projectUpdatedAt } = useQuery({
     queryKey: ["project", id],
     queryFn: () => api.getProjectDetail(id),
     enabled: Number.isFinite(id) && id > 0,
     refetchInterval: (query) => {
-      const status = query.state.data?.project.status;
-      if (status === "queued_export" || status === "exporting") return 1000;
-      if (status === "queued_analysis" || status === "analyzing") return 2500;
+      const d = query.state.data;
+      if (!d) return false;
+      const status = d.project.status;
+      const hasRunningExport =
+        status === "queued_export" ||
+        status === "exporting" ||
+        d.export_jobs.some((j) => j.status === "queued" || j.status === "running");
+      if (hasRunningExport) return 1000;
+      const hasRunningAnalysis =
+        status === "queued_analysis" ||
+        status === "analyzing" ||
+        d.analysis_runs.some((r) => r.status === "queued" || r.status === "running");
+      if (hasRunningAnalysis) return 2500;
       return false;
     },
   });
 
-  const { data: segmentsData } = useQuery({
+  const { data: segmentsData, dataUpdatedAt: segmentsUpdatedAt } = useQuery({
     queryKey: ["project", id, "segments"],
     queryFn: () => api.getProjectSegments(id),
     enabled: Number.isFinite(id) && id > 0,
   });
 
   useEffect(() => {
-    if (segmentsData && !dirty) {
-      initFromServer(segmentsData.edit_segments);
+    if (!segmentsData) {
+      if (loadedProjectIdRef.current !== null && loadedProjectIdRef.current !== id) {
+        initFromServer([]);
+      }
+      return;
     }
-  }, [segmentsData, dirty, initFromServer]);
+    const switchedProject = loadedProjectIdRef.current !== id;
+    if (switchedProject || !dirty) {
+      initFromServer(segmentsData.edit_segments);
+      loadedProjectIdRef.current = id;
+    }
+  }, [id, segmentsData, dirty, initFromServer]);
+
+  useEffect(() => {
+    if (!data) return;
+    const isAnalysisActive =
+      ["queued_analysis", "analyzing"].includes(data.project.status) ||
+      data.analysis_runs.some((r) => r.status === "queued" || r.status === "running");
+    const isExportActive =
+      ["queued_export", "exporting"].includes(data.project.status) ||
+      data.export_jobs.some((j) => j.status === "queued" || j.status === "running");
+    const latestRun = data.analysis_runs[0];
+    const latestCompletedRun = data.analysis_runs.find((r) => r.status === "completed") ?? null;
+    const latestCompletedRunId = latestCompletedRun?.id ?? null;
+
+    const prev = completionTrackerRef.current;
+    if (!prev || prev.projectId !== id) {
+      completionTrackerRef.current = {
+        projectId: id,
+        wasAnalysisActive: isAnalysisActive,
+        wasExportActive: isExportActive,
+        latestCompletedRunId,
+      };
+      return;
+    }
+
+    const analysisJustFinished =
+      (prev.wasAnalysisActive && !isAnalysisActive) ||
+      (latestCompletedRunId !== null && latestCompletedRunId !== prev.latestCompletedRunId);
+
+    if (analysisJustFinished) {
+      void queryClient.invalidateQueries({ queryKey: ["project", id, "segments"] });
+      void queryClient.invalidateQueries({ queryKey: ["project", id, "task-logs"] });
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void queryClient.invalidateQueries({ queryKey: ["dashboard", "summary"] });
+      void queryClient.invalidateQueries({ queryKey: ["files", "recordings"] });
+      if (latestRun?.status === "completed") {
+        setNotice(`AI 识别 v${latestRun.version} 已完成，已自动刷新识别结果与剪辑区间。`);
+      } else if (latestRun?.status === "failed") {
+        setNotice(`AI 识别失败：${latestRun.error_message || "请查看后台任务日志"}`);
+      } else if (latestRun?.status === "cancelled") {
+        setNotice("AI 识别任务已取消。");
+      }
+    }
+
+    const exportJustFinished = prev.wasExportActive && !isExportActive;
+    if (exportJustFinished) {
+      void queryClient.invalidateQueries({ queryKey: ["project", id, "segments"] });
+      void queryClient.invalidateQueries({ queryKey: ["project", id, "task-logs"] });
+      void queryClient.invalidateQueries({ queryKey: ["exports", "jobs"] });
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void queryClient.invalidateQueries({ queryKey: ["dashboard", "summary"] });
+    }
+
+    completionTrackerRef.current = {
+      projectId: id,
+      wasAnalysisActive: isAnalysisActive,
+      wasExportActive: isExportActive,
+      latestCompletedRunId,
+    };
+  }, [data, id, queryClient]);
 
   const { data: waveform } = useQuery({
     queryKey: ["project", id, "waveform"],
@@ -103,9 +188,16 @@ export function ProjectDetailPage() {
     enabled: Number.isFinite(id) && id > 0,
     refetchInterval: () => {
       const status = data?.project.status;
-      return status && ["queued_analysis", "analyzing", "queued_export", "exporting"].includes(status)
-        ? 3000
-        : false;
+      const activeByStatus = Boolean(
+        status && ["queued_analysis", "analyzing", "queued_export", "exporting"].includes(status)
+      );
+      const activeByRun = Boolean(
+        data?.analysis_runs.some((r) => r.status === "queued" || r.status === "running")
+      );
+      const activeByJob = Boolean(
+        data?.export_jobs.some((j) => j.status === "queued" || j.status === "running")
+      );
+      return activeByStatus || activeByRun || activeByJob ? 2500 : false;
     },
   });
 
@@ -362,9 +454,9 @@ export function ProjectDetailPage() {
     return (
       <div className="p-6 space-y-3">
         <Link to="/projects" className="inline-flex items-center gap-1 text-xs text-[var(--accent)]">
-          <ArrowLeft className="h-3.5 w-3.5" /> 返回项目列表
+          <ArrowLeft className="h-3.5 w-3.5" /> 返回分析结果
         </Link>
-        <div className="rounded-lg border border-[#4a232d] bg-[#29161b] p-4 text-sm text-[#f06e84]">
+        <div className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-surface)] p-4 text-sm text-[var(--danger-fg)]">
           未找到该项目或加载失败。
         </div>
       </div>
@@ -372,7 +464,10 @@ export function ProjectDetailPage() {
   }
 
   const { project, source_file, analysis_runs, detection_segments, export_jobs } = data;
-  const effectiveDetections = segmentsData?.detection_segments ?? detection_segments;
+  const effectiveDetections =
+    segmentsData && segmentsUpdatedAt > projectUpdatedAt
+      ? segmentsData.detection_segments
+      : detection_segments;
 
   const detMaxSec =
     effectiveDetections.length > 0
@@ -423,13 +518,13 @@ export function ProjectDetailPage() {
         <div className="flex items-center gap-2.5 min-w-0">
           <Link
             to="/projects"
-            className="h-8 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--ground)] px-2.5 text-xs text-[var(--muted)] hover:text-white hover:border-[var(--control)] shrink-0"
+            className="h-8 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--ground)] px-2.5 text-xs text-[var(--muted)] hover:text-[var(--text)] hover:border-[var(--control)] shrink-0"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> 项目
+            <ArrowLeft className="h-3.5 w-3.5" /> 分析结果
           </Link>
           <h1
             title={source_file.relative_path}
-            className="text-[15px] font-semibold text-white truncate max-w-[200px] sm:max-w-[280px] 2xl:max-w-[440px]"
+            className="text-[15px] font-semibold text-[var(--text)] truncate max-w-[200px] sm:max-w-[280px] 2xl:max-w-[440px]"
           >
             {project.title}
           </h1>
@@ -450,7 +545,7 @@ export function ProjectDetailPage() {
               type="button"
               disabled={Boolean(activeRun) || analyzeMutation.isPending}
               onClick={() => analyzeMutation.mutate(false)}
-              className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[#4c3c1d] bg-[#2b2212] px-3 font-medium text-[#ebb44c] hover:bg-[#3a2d17] disabled:opacity-40"
+              className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 font-medium text-[var(--warn-fg)] hover:bg-[var(--warn-bg-hover)] disabled:opacity-40"
             >
               <Sparkles className="h-3.5 w-3.5" />
               {activeRun ? "识别进行中..." : "开始 AI 识别"}
@@ -502,7 +597,7 @@ export function ProjectDetailPage() {
                 deleteMutation.mutate();
               }
             }}
-            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[#4a232d] bg-[#1c1014] px-2.5 text-[#f06e84] hover:bg-[#29161b]"
+            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2.5 text-[var(--danger-fg)] hover:bg-[var(--danger-bg-hover)]"
           >
             <Trash2 className="h-3.5 w-3.5" />
             删除记录
@@ -525,12 +620,12 @@ export function ProjectDetailPage() {
         {/* Left Pane (strictly Video + Multi-track Timeline) */}
         <section className="flex-1 min-w-0 lg:h-full lg:overflow-y-auto p-3.5 space-y-3 bg-[var(--ground)]">
           {notice && (
-            <div className="rounded-md border border-[#223e57] bg-[#132230] px-3.5 py-2 text-xs text-[#7ec2f5] flex items-center justify-between gap-2">
+            <div className="rounded-md border border-[var(--info-border)] bg-[var(--info-bg)] px-3.5 py-2 text-xs text-[var(--info-fg)] flex items-center justify-between gap-2">
               <span>{notice}</span>
               <button
                 type="button"
                 onClick={() => setNotice(null)}
-                className="text-white/80 hover:text-white shrink-0"
+                className="text-[var(--info-fg)] hover:underline shrink-0"
               >
                 关闭
               </button>
@@ -538,15 +633,15 @@ export function ProjectDetailPage() {
           )}
 
           {project.cache_stale_reason && (
-            <div className="rounded-md border border-[#4c3c1d] bg-[#2b2212] px-3.5 py-2 text-xs text-[#ebb44c]">
+            <div className="rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-2 text-xs text-[var(--warn-fg)]">
               {project.cache_stale_reason}
             </div>
           )}
 
           {activeRun && (
-            <div className="rounded-lg border border-[#223e57] bg-[#132230]/60 p-3 space-y-2 text-xs">
+            <div className="rounded-lg border border-[var(--info-border)] bg-[var(--info-bg)] p-3 space-y-2 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-[#7ec2f5] font-medium tabular-nums">
+                <span className="text-[var(--info-fg)] font-medium tabular-nums">
                   AI 识别 v{activeRun.version}（{activeRun.status === "queued" ? "排队中" : "推理中"}）
                   {activeRun.total_chunks > 0 &&
                     ` · 分块 ${activeRun.current_chunk}/${activeRun.total_chunks}`}
@@ -554,7 +649,7 @@ export function ProjectDetailPage() {
                 <button
                   type="button"
                   onClick={() => cancelRunMutation.mutate(activeRun.id)}
-                  className="inline-flex items-center gap-1 rounded border border-[#4a232d] px-2 py-0.5 text-[#f06e84] hover:bg-[#29161b]"
+                  className="inline-flex items-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 py-0.5 text-[var(--danger-fg)] hover:bg-[var(--danger-bg-hover)]"
                 >
                   <Square className="h-3 w-3" /> 取消识别
                 </button>
@@ -576,21 +671,21 @@ export function ProjectDetailPage() {
               return (
                 <div
                   key={job.id}
-                  className="relative overflow-hidden rounded-lg border border-[#4c3c1d] bg-[var(--surface)] px-3.5 py-2.5 text-xs"
+                  className="relative overflow-hidden rounded-lg border border-[var(--warn-border)] bg-[var(--surface)] px-3.5 py-2.5 text-xs"
                 >
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 left-0 bg-[#e8a23b]/15 transition-[width] duration-300"
+                    className="pointer-events-none absolute inset-y-0 left-0 bg-[var(--progress-running-bg)] transition-[width] duration-300"
                     style={{ width: `${pct}%` }}
                   />
                   <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[#ebb44c] font-medium tabular-nums">
+                    <span className="text-[var(--warn-fg)] font-medium tabular-nums">
                       导出任务 #{job.id}（{job.status === "queued" ? "排队中" : "导出中"}）· 已完成{" "}
                       {job.completed_items}/{job.total_items} · {pct}%
                       {job.eta_seconds !== null ? ` · 预计剩余 ${formatEta(job.eta_seconds)}` : ""}
                     </span>
-                    <Link to="/exports" className="text-[#7ec2f5] hover:underline shrink-0">
-                      查看剪辑队列
+                    <Link to="/exports" className="text-[var(--info-fg)] hover:underline shrink-0">
+                      查看切片任务
                     </Link>
                   </div>
                 </div>
@@ -645,8 +740,8 @@ export function ProjectDetailPage() {
                 onClick={() => setRightTab("clips")}
                 className={`h-7 rounded flex items-center justify-center gap-1.5 font-medium transition-colors ${
                   rightTab === "clips"
-                    ? "bg-[var(--raised)] text-white"
-                    : "text-[var(--muted)] hover:text-white"
+                    ? "bg-[var(--raised)] text-[var(--text)]"
+                    : "text-[var(--muted)] hover:text-[var(--text)]"
                 }`}
               >
                 <Scissors className="h-3.5 w-3.5" />
@@ -662,8 +757,8 @@ export function ProjectDetailPage() {
                 onClick={() => setRightTab("logs")}
                 className={`h-7 rounded flex items-center justify-center gap-1.5 font-medium transition-colors ${
                   rightTab === "logs"
-                    ? "bg-[var(--raised)] text-white"
-                    : "text-[var(--muted)] hover:text-white"
+                    ? "bg-[var(--raised)] text-[var(--text)]"
+                    : "text-[var(--muted)] hover:text-[var(--text)]"
                 }`}
               >
                 <Terminal className="h-3.5 w-3.5" />
@@ -736,9 +831,9 @@ export function ProjectDetailPage() {
       </div>
 
       {showAutoGenModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4">
           <div className="w-full max-w-md rounded-lg border border-[var(--control)] bg-[var(--surface)] p-5 space-y-4 text-xs">
-            <h2 className="text-sm font-semibold text-white">AI 自动生成剪辑区间参数</h2>
+            <h2 className="text-sm font-semibold text-[var(--text)]">AI 自动生成剪辑区间参数</h2>
             <p className="text-[var(--muted)]">
               依据 AI 参考轨中的密集唱歌段聚合生成片段，并严格控制每段时长在以下区间内：
             </p>
@@ -753,7 +848,7 @@ export function ProjectDetailPage() {
                   step={10}
                   value={autoMinSec}
                   onChange={(e) => setAutoMinSec(Number(e.target.value))}
-                  className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-white tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                  className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-[var(--text)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
                 />
                 <span className="text-[11px] text-[var(--faint)] mt-1 block tabular-nums">
                   约 {Math.floor(autoMinSec / 60)} 分 {Math.round(autoMinSec % 60)} 秒
@@ -768,7 +863,7 @@ export function ProjectDetailPage() {
                   step={10}
                   value={autoMaxSec}
                   onChange={(e) => setAutoMaxSec(Number(e.target.value))}
-                  className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-white tabular-nums focus:border-[var(--accent)] focus:outline-none"
+                  className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-[var(--text)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
                 />
                 <span className="text-[11px] text-[var(--faint)] mt-1 block tabular-nums">
                   约 {Math.floor(autoMaxSec / 60)} 分 {Math.round(autoMaxSec % 60)} 秒
@@ -777,7 +872,7 @@ export function ProjectDetailPage() {
             </div>
 
             {editItems.length > 0 && (
-              <div className="rounded border border-[#4c3c1d] bg-[#2b2212] px-3 py-2 text-[#ebb44c]">
+              <div className="rounded border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 py-2 text-[var(--warn-fg)]">
                 注意：生成结果将替换当前列表中的 {editItems.length} 个剪辑区间（不会删除原始识别记录）。
               </div>
             )}
@@ -788,14 +883,14 @@ export function ProjectDetailPage() {
                   type="checkbox"
                   checked={saveAsDefaultBounds}
                   onChange={(e) => setSaveAsDefaultBounds(e.target.checked)}
-                  className="rounded accent-[#e8a23b]"
+                  className="rounded accent-[var(--accent)]"
                 />
                 同步保存为系统全局默认设置
               </label>
             )}
 
             {autoGenError && (
-              <div className="rounded border border-[#4a232d] bg-[#29161b] px-3 py-2 text-[#f06e84]">
+              <div className="rounded border border-[var(--danger-border)] bg-[var(--danger-surface)] px-3 py-2 text-[var(--danger-fg)]">
                 {autoGenError}
               </div>
             )}
@@ -822,9 +917,9 @@ export function ProjectDetailPage() {
       )}
 
       {showReanalyzeConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4">
           <div className="w-full max-w-md rounded-lg border border-[var(--control)] bg-[var(--surface)] p-5 space-y-4">
-            <h2 className="text-sm font-semibold text-white">确认重新运行 AI 识别？</h2>
+            <h2 className="text-sm font-semibold text-[var(--text)]">确认重新运行 AI 识别？</h2>
             <ul className="text-xs text-[var(--muted)] space-y-1.5 list-disc pl-4">
               <li>将重新调用模型分析完整音频。</li>
               <li>原有的历史识别版本（Layer A）将会完整保留，方便后续对比。</li>

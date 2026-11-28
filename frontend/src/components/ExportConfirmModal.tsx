@@ -57,18 +57,18 @@ export function ExportConfirmModal({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4">
       <div className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-lg border border-[var(--control)] bg-[var(--surface)]">
         <div className="px-5 py-3.5 border-b border-[var(--border)] flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Scissors className="h-4 w-4 text-[var(--accent)]" />
-            <h2 className="text-sm font-semibold text-white">确认切片并导出至切片目录</h2>
+            <h2 className="text-sm font-semibold text-[var(--text)]">确认切片并导出至切片目录</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="关闭导出弹窗"
-            className="rounded p-1 text-[var(--faint)] hover:text-white"
+            className="rounded p-1 text-[var(--faint)] hover:text-[var(--text)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -81,7 +81,7 @@ export function ExportConfirmModal({
               <select
                 value={exportMode}
                 onChange={(e) => setExportMode(e.target.value as typeof exportMode)}
-                className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-white"
+                className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-[var(--text)]"
               >
                 <option value="encode">高质量重编码（帧级精确）</option>
                 <option value="copy">快速流复制（无重编码）</option>
@@ -96,7 +96,7 @@ export function ExportConfirmModal({
                   <select
                     value={videoCodec}
                     onChange={(e) => setVideoCodec(e.target.value)}
-                    className="h-8 flex-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2 text-white"
+                    className="h-8 flex-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2 text-[var(--text)]"
                   >
                     <option value="h264">H.264 (高兼容)</option>
                     <option value="h265">H.265 / HEVC</option>
@@ -107,7 +107,7 @@ export function ExportConfirmModal({
                     max={36}
                     value={crf}
                     onChange={(e) => setCrf(Number(e.target.value))}
-                    className="h-8 w-16 rounded border border-[var(--control)] bg-[var(--ground)] px-2 text-white tabular-nums"
+                    className="h-8 w-16 rounded border border-[var(--control)] bg-[var(--ground)] px-2 text-[var(--text)] tabular-nums"
                   />
                 </div>
               </div>
@@ -119,7 +119,7 @@ export function ExportConfirmModal({
                 <select
                   value={audioCodec}
                   onChange={(e) => setAudioCodec(e.target.value)}
-                  className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-white"
+                  className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-[var(--text)]"
                 >
                   <option value="aac">AAC (.m4a)</option>
                   <option value="mp3">MP3 (.mp3)</option>
@@ -133,7 +133,7 @@ export function ExportConfirmModal({
               <select
                 value={conflictPolicy}
                 onChange={(e) => setConflictPolicy(e.target.value as typeof conflictPolicy)}
-                className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-white"
+                className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-[var(--text)]"
               >
                 <option value="rename">自动编号重命名</option>
                 <option value="skip">跳过同名文件</option>
@@ -150,25 +150,25 @@ export function ExportConfirmModal({
                 value={subfolder}
                 onChange={(e) => setSubfolder(e.target.value)}
                 placeholder={preview?.output_subfolder ?? "例如：20261128_140000_歌回"}
-                className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-3 text-white placeholder-[#8e8e95]"
+                className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-3 text-[var(--text)] placeholder-[var(--faint)]"
               />
             </div>
           </div>
 
           {preview?.keyframe_warning && (
-            <div className="rounded border border-[#4c3c1d] bg-[#2b2212] px-3 py-2 text-[#ebb44c] flex items-start gap-2">
+            <div className="rounded border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 py-2 text-[var(--warn-fg)] flex items-start gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
               <span>{preview.keyframe_warning}</span>
             </div>
           )}
 
           {error && (
-            <div className="rounded border border-[#4a232d] bg-[#29161b] px-3 py-2 text-[#f06e84]">
+            <div className="rounded border border-[var(--danger-border)] bg-[var(--danger-surface)] px-3 py-2 text-[var(--danger-fg)]">
               {error instanceof ApiError ? error.message : "预览生成失败，请确认存在有效片段。"}
             </div>
           )}
           {errorMsg && (
-            <div className="rounded border border-[#4a232d] bg-[#29161b] px-3 py-2 text-[#f06e84]">
+            <div className="rounded border border-[var(--danger-border)] bg-[var(--danger-surface)] px-3 py-2 text-[var(--danger-fg)]">
               {errorMsg}
             </div>
           )}
@@ -187,10 +187,10 @@ export function ExportConfirmModal({
                 {(preview?.items ?? []).map((item, idx) => (
                   <div key={item.edit_segment_id} className="px-3 py-2 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-white font-medium truncate">
+                      <div className="text-[var(--text)] font-medium truncate">
                         {idx + 1}. {item.title}
                         {item.conflict_exists && (
-                          <span className="ml-2 text-[11px] text-[#ebb44c]">[存在同名]</span>
+                          <span className="ml-2 text-[11px] text-[var(--warn-fg)]">[存在同名]</span>
                         )}
                       </div>
                       <div className="text-[11px] text-[var(--faint)] truncate">

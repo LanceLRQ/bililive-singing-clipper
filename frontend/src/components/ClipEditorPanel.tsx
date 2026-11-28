@@ -95,7 +95,7 @@ export function ClipEditorPanel({
     return (
       <div className="h-[396px] shrink-0 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--ground)] p-3.5 space-y-3 text-xs flex flex-col justify-center">
         <div className="flex items-center justify-between border-b border-[var(--border)] pb-2.5">
-          <h3 className="text-[13px] font-semibold text-white">剪辑框</h3>
+          <h3 className="text-[13px] font-semibold text-[var(--text)]">剪辑框</h3>
           <span className="text-[11px] text-[var(--faint)]">未选中区间</span>
         </div>
 
@@ -132,7 +132,7 @@ export function ClipEditorPanel({
             className="inline-block h-3 w-3 rounded-sm shrink-0"
             style={{ backgroundColor: activeColor }}
           />
-          <h3 className="text-[13px] font-semibold text-white truncate">
+          <h3 className="text-[13px] font-semibold text-[var(--text)] truncate">
             剪辑框 · #{activeSegment.sort_order}
           </h3>
         </div>
@@ -149,7 +149,7 @@ export function ClipEditorPanel({
           value={activeSegment.title}
           onChange={(e) => commitUpdate(activeSegment.clientKey, { title: e.target.value })}
           placeholder="输入歌曲或片段名称"
-          className="h-8 w-full rounded-md border border-[var(--control)] bg-[var(--surface)] px-2.5 text-xs text-white placeholder-[#8e8e95] focus:border-[var(--accent)] focus:outline-none"
+          className="h-8 w-full rounded-md border border-[var(--control)] bg-[var(--surface)] px-2.5 text-xs text-[var(--text)] placeholder-[var(--faint)] focus:border-[var(--accent)] focus:outline-none"
         />
       </div>
 
@@ -161,7 +161,7 @@ export function ClipEditorPanel({
             <button
               type="button"
               onClick={() => onSeek(activeSegment.start_ms / 1000)}
-              className="text-[#7ec2f5] hover:underline"
+              className="text-[var(--info-fg)] hover:underline"
             >
               定位
             </button>
@@ -179,7 +179,7 @@ export function ClipEditorPanel({
                 }
               }}
               aria-label="起点时间"
-              className="h-7 min-w-0 flex-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2 text-white tabular-nums focus:border-[var(--accent)] focus:outline-none"
+              className="h-7 min-w-0 flex-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2 text-[var(--text)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
             />
             <button
               type="button"
@@ -193,14 +193,14 @@ export function ClipEditorPanel({
             <button
               type="button"
               onClick={() => nudgeBoundary(activeSegment, "start_ms", -1000)}
-              className="h-7 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--muted)] hover:bg-[var(--raised)] hover:text-white shrink-0"
+              className="h-7 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)] shrink-0"
             >
               -1s
             </button>
             <button
               type="button"
               onClick={() => nudgeBoundary(activeSegment, "start_ms", 1000)}
-              className="h-7 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--muted)] hover:bg-[var(--raised)] hover:text-white shrink-0"
+              className="h-7 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)] shrink-0"
             >
               +1s
             </button>
@@ -213,7 +213,7 @@ export function ClipEditorPanel({
             <button
               type="button"
               onClick={() => onSeek(activeSegment.end_ms / 1000)}
-              className="text-[#7ec2f5] hover:underline"
+              className="text-[var(--info-fg)] hover:underline"
             >
               定位
             </button>
@@ -231,7 +231,7 @@ export function ClipEditorPanel({
                 }
               }}
               aria-label="终点时间"
-              className="h-7 min-w-0 flex-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2 text-white tabular-nums focus:border-[var(--accent)] focus:outline-none"
+              className="h-7 min-w-0 flex-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2 text-[var(--text)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
             />
             <button
               type="button"
@@ -245,14 +245,14 @@ export function ClipEditorPanel({
             <button
               type="button"
               onClick={() => nudgeBoundary(activeSegment, "end_ms", -1000)}
-              className="h-7 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--muted)] hover:bg-[var(--raised)] hover:text-white shrink-0"
+              className="h-7 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)] shrink-0"
             >
               -1s
             </button>
             <button
               type="button"
               onClick={() => nudgeBoundary(activeSegment, "end_ms", 1000)}
-              className="h-7 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--muted)] hover:bg-[var(--raised)] hover:text-white shrink-0"
+              className="h-7 rounded border border-[var(--border)] px-2 text-[11px] text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)] shrink-0"
             >
               +1s
             </button>
@@ -276,7 +276,7 @@ export function ClipEditorPanel({
           <button
             type="button"
             onClick={onStopPreview}
-            className="h-7 inline-flex items-center gap-1 rounded-md bg-[#e5566f] px-3 font-medium text-white hover:brightness-110"
+            className="h-7 inline-flex items-center gap-1 rounded-md bg-[var(--negative)] px-3 font-medium text-white hover:brightness-110"
           >
             <Square className="h-3 w-3 fill-current" /> 停止试听
           </button>
@@ -308,7 +308,7 @@ export function ClipEditorPanel({
               Math.min(activeSegment.end_ms, activeSegment.start_ms + 4000)
             )
           }
-          className="h-7 rounded-md border border-[var(--control)] bg-[var(--surface)] px-2.5 text-[var(--muted)] hover:bg-[var(--raised)] hover:text-white"
+          className="h-7 rounded-md border border-[var(--control)] bg-[var(--surface)] px-2.5 text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)]"
           title="试听起点前 2s 至后 4s"
         >
           开头
@@ -323,7 +323,7 @@ export function ClipEditorPanel({
                 : activeSegment.end_ms + 2000
             )
           }
-          className="h-7 rounded-md border border-[var(--control)] bg-[var(--surface)] px-2.5 text-[var(--muted)] hover:bg-[var(--raised)] hover:text-white"
+          className="h-7 rounded-md border border-[var(--control)] bg-[var(--surface)] px-2.5 text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)]"
           title="试听终点前 4s 至后 2s"
         >
           结尾
@@ -336,7 +336,7 @@ export function ClipEditorPanel({
           <button
             type="button"
             onClick={() => splitAt(activeSegment.clientKey, currentMs)}
-            className="h-7 inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--surface)] px-2 text-[var(--muted)] hover:bg-[var(--raised)] hover:text-white"
+            className="h-7 inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--surface)] px-2 text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)]"
             title="在当前播放头拆分 (S)"
           >
             <Scissors className="h-3 w-3" /> 拆分
@@ -344,14 +344,14 @@ export function ClipEditorPanel({
           <button
             type="button"
             onClick={() => duplicateSegment(activeSegment.clientKey)}
-            className="h-7 inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--surface)] px-2 text-[var(--muted)] hover:bg-[var(--raised)] hover:text-white"
+            className="h-7 inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--surface)] px-2 text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)]"
           >
             <Copy className="h-3 w-3" /> 复制
           </button>
           <button
             type="button"
             onClick={() => deleteSegment(activeSegment.clientKey)}
-            className="h-7 inline-flex items-center gap-1 rounded-md border border-[#4a232d] bg-[#1c1014] px-2 text-[#f06e84] hover:bg-[#29161b]"
+            className="h-7 inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 text-[var(--danger-fg)] hover:bg-[var(--danger-bg-hover)]"
           >
             <Trash2 className="h-3 w-3" /> 删除
           </button>
@@ -360,7 +360,7 @@ export function ClipEditorPanel({
         <button
           type="button"
           onClick={() => onExportSingle(activeSegment.clientKey)}
-          className="h-7 inline-flex items-center gap-1 rounded-md border border-[#214230] bg-[#14261c] px-2.5 font-medium text-[#57d18c] hover:bg-[#1a3325]"
+          className="h-7 inline-flex items-center gap-1 rounded-md border border-[var(--ok-border)] bg-[var(--ok-bg)] px-2.5 font-medium text-[var(--ok-fg)] hover:bg-[var(--ok-bg-hover)]"
         >
           <Scissors className="h-3.5 w-3.5" /> 导出此片段
         </button>

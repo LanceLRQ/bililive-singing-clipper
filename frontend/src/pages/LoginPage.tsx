@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import { api, ApiError } from "@/api/client";
 import { BrandMark } from "@/components/BrandMark";
+import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -29,12 +30,15 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[var(--ground)] px-4">
+    <div className="relative min-h-screen flex items-center justify-center bg-[var(--ground)] px-4">
+      <div className="fixed top-4 right-4">
+        <ThemeSwitcher variant="icon" />
+      </div>
       <div className="w-full max-w-sm rounded-lg border border-[var(--border)] bg-[var(--surface)] p-6">
         <div className="flex items-center gap-3 mb-6">
           <BrandMark />
           <div>
-            <h1 className="text-base font-semibold text-white">bililive-singing-clipper</h1>
+            <h1 className="text-base font-semibold text-[var(--text)]">bililive-singing-clipper</h1>
             <p className="text-xs text-[var(--faint)]">私有直播歌曲识别与切片系统</p>
           </div>
         </div>
@@ -48,7 +52,7 @@ export function LoginPage() {
               autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-sm text-white placeholder-[#8e8e95] focus:border-[var(--accent)] focus:outline-none"
+              className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-sm text-[var(--text)] placeholder-[var(--faint)] focus:border-[var(--accent)] focus:outline-none"
               placeholder="输入管理员或操作员账号"
             />
           </div>
@@ -61,13 +65,13 @@ export function LoginPage() {
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-sm text-white placeholder-[#8e8e95] focus:border-[var(--accent)] focus:outline-none"
+              className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-sm text-[var(--text)] placeholder-[var(--faint)] focus:border-[var(--accent)] focus:outline-none"
               placeholder="输入密码"
             />
           </div>
 
           {error && (
-            <div className="rounded border border-[#4a232d] bg-[#29161b] px-3 py-2 text-xs text-[#f06e84]">
+            <div className="rounded border border-[var(--danger-border)] bg-[var(--danger-surface)] px-3 py-2 text-xs text-[var(--danger-fg)]">
               {error}
             </div>
           )}

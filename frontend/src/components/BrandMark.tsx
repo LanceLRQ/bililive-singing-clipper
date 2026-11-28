@@ -8,12 +8,12 @@ export function BrandMark() {
       aria-hidden="true"
       className="shrink-0"
     >
-      <rect x="2" y="9" width="2.2" height="6" rx="1.1" fill="#8e8e95" />
-      <rect x="6" y="6" width="2.2" height="12" rx="1.1" fill="#f5f5f7" />
-      <rect x="10" y="3" width="2.2" height="18" rx="1.1" fill="#e8a23b" />
-      <rect x="14" y="7" width="2.2" height="10" rx="1.1" fill="#f5f5f7" />
-      <rect x="18" y="10" width="2.2" height="4" rx="1.1" fill="#8e8e95" />
-      <line x1="21.5" y1="4" x2="21.5" y2="20" stroke="#e8a23b" strokeWidth="1.5" strokeLinecap="round" />
+      <rect x="2" y="9" width="2.2" height="6" rx="1.1" fill="var(--faint)" />
+      <rect x="6" y="6" width="2.2" height="12" rx="1.1" fill="var(--text)" />
+      <rect x="10" y="3" width="2.2" height="18" rx="1.1" fill="var(--accent)" />
+      <rect x="14" y="7" width="2.2" height="10" rx="1.1" fill="var(--text)" />
+      <rect x="18" y="10" width="2.2" height="4" rx="1.1" fill="var(--faint)" />
+      <line x1="21.5" y1="4" x2="21.5" y2="20" stroke="var(--accent)" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }

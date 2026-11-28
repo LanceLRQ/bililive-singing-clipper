@@ -64,7 +64,7 @@ export function ExportsPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-white">切片目录</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">切片任务</h1>
           <p className="text-[13px] text-[var(--faint)] mt-0.5">
             管理经人工确认的 FFmpeg 切片队列，并浏览按时间命名的导出结果。
           </p>
@@ -77,8 +77,8 @@ export function ExportsPage() {
               onClick={() => setTab("jobs")}
               className={`h-7 rounded px-3 transition-colors tabular-nums ${
                 tab === "jobs"
-                  ? "bg-[var(--active)] text-white font-medium"
-                  : "text-[var(--muted)] hover:text-white"
+                  ? "bg-[var(--active)] text-[var(--text)] font-medium"
+                  : "text-[var(--muted)] hover:text-[var(--text)]"
               }`}
             >
               导出任务 ({jobs?.length ?? 0})
@@ -88,8 +88,8 @@ export function ExportsPage() {
               onClick={() => setTab("files")}
               className={`h-7 rounded px-3 transition-colors ${
                 tab === "files"
-                  ? "bg-[var(--active)] text-white font-medium"
-                  : "text-[var(--muted)] hover:text-white"
+                  ? "bg-[var(--active)] text-[var(--text)] font-medium"
+                  : "text-[var(--muted)] hover:text-[var(--text)]"
               }`}
             >
               切片目录文件
@@ -134,12 +134,12 @@ export function ExportsPage() {
                         aria-hidden="true"
                         className={`pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-300 ${
                           job.status === "completed"
-                            ? "bg-[#46c97a]/10"
+                            ? "bg-[var(--progress-ok-bg)]"
                             : job.status === "failed"
-                              ? "bg-[#d9586e]/12"
+                              ? "bg-[var(--progress-danger-bg)]"
                               : job.status === "cancelled"
-                                ? "bg-white/[0.04]"
-                                : "bg-[#e8a23b]/15"
+                                ? "bg-[var(--progress-muted-bg)]"
+                                : "bg-[var(--progress-running-bg)]"
                         }`}
                         style={{ width: `${jobPct}%` }}
                       />
@@ -147,7 +147,7 @@ export function ExportsPage() {
                     {job.status === "running" && (
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-[#e8a23b] transition-[width] duration-300"
+                        className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-[var(--accent)] transition-[width] duration-300"
                         style={{ width: `${jobPct}%` }}
                       />
                     )}
@@ -155,12 +155,12 @@ export function ExportsPage() {
                     <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-semibold text-white tabular-nums">
+                          <span className="font-semibold text-[var(--text)] tabular-nums">
                             导出任务 #{job.id}
                           </span>
                           <Link
                             to={`/projects/${job.project_id ?? ""}`}
-                            className="text-[var(--muted)] hover:text-white hover:underline"
+                            className="text-[var(--muted)] hover:text-[var(--text)] hover:underline"
                           >
                             {job.project_title}
                           </Link>
@@ -181,7 +181,7 @@ export function ExportsPage() {
                             总进度 {jobPct}%
                           </span>
                           {jobEtaText && (
-                            <span className="text-xs tabular-nums text-[#ebb44c]">
+                            <span className="text-xs tabular-nums text-[var(--warn-fg)]">
                               预计剩余 {jobEtaText}
                             </span>
                           )}
@@ -198,7 +198,7 @@ export function ExportsPage() {
                           <button
                             type="button"
                             onClick={() => cancelMutation.mutate(job.id)}
-                            className="h-7 inline-flex items-center gap-1 rounded border border-[#4a232d] bg-[#1c1014] px-2.5 text-[#f06e84] hover:bg-[#29161b]"
+                            className="h-7 inline-flex items-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2.5 text-[var(--danger-fg)] hover:bg-[var(--danger-bg-hover)]"
                           >
                             <XCircle className="h-3.5 w-3.5" /> 取消
                           </button>
@@ -207,7 +207,7 @@ export function ExportsPage() {
                           <button
                             type="button"
                             onClick={() => retryMutation.mutate(job.id)}
-                            className="h-7 inline-flex items-center gap-1 rounded border border-[#4c3c1d] bg-[#2b2212] px-2.5 text-[#ebb44c] hover:bg-[#3a2d17]"
+                            className="h-7 inline-flex items-center gap-1 rounded border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2.5 text-[var(--warn-fg)] hover:bg-[var(--warn-bg-hover)]"
                           >
                             <RotateCw className="h-3.5 w-3.5" /> 重试失败项
                           </button>
@@ -250,12 +250,12 @@ export function ExportsPage() {
                                 aria-hidden="true"
                                 className={`pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-300 ${
                                   f.status === "completed" || f.status === "skipped"
-                                    ? "bg-[#46c97a]/10"
+                                    ? "bg-[var(--progress-ok-bg)]"
                                     : f.status === "failed"
-                                      ? "bg-[#d9586e]/12"
+                                      ? "bg-[var(--progress-danger-bg)]"
                                       : f.status === "cancelled"
-                                        ? "bg-white/[0.04]"
-                                        : "bg-[#e8a23b]/15"
+                                        ? "bg-[var(--progress-muted-bg)]"
+                                        : "bg-[var(--progress-running-bg)]"
                                 }`}
                                 style={{ width: `${clipPct}%` }}
                               />
@@ -263,7 +263,7 @@ export function ExportsPage() {
                             {f.status === "running" && (
                               <div
                                 aria-hidden="true"
-                                className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-[#e8a23b] transition-[width] duration-300"
+                                className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-[var(--accent)] transition-[width] duration-300"
                                 style={{ width: `${clipPct}%` }}
                               />
                             )}
@@ -277,12 +277,12 @@ export function ExportsPage() {
                               )}
                               {f.file_size !== null && <span>{formatBytes(f.file_size)}</span>}
                               {clipEtaText && (
-                                <span className="text-[#ebb44c]">剩余 {clipEtaText}</span>
+                                <span className="text-[var(--warn-fg)]">剩余 {clipEtaText}</span>
                               )}
                               <span
                                 className={
                                   f.status === "running"
-                                    ? "text-[#ebb44c] font-semibold"
+                                    ? "text-[var(--warn-fg)] font-semibold"
                                     : f.status === "completed" || f.status === "skipped"
                                       ? "text-[var(--positive)] font-medium"
                                       : "text-[var(--muted)]"
@@ -298,7 +298,9 @@ export function ExportsPage() {
                               {f.status !== "completed" && (
                                 <span
                                   className={
-                                    f.status === "failed" ? "text-[#f06e84]" : "text-[var(--muted)]"
+                                    f.status === "failed"
+                                      ? "text-[var(--danger-fg)]"
+                                      : "text-[var(--muted)]"
                                   }
                                 >
                                   {f.error_message || statusLabel}
@@ -335,7 +337,7 @@ export function ExportsPage() {
                   onClick={() => enterDir(crumb.path)}
                   className={`rounded px-2 py-1 hover:bg-[var(--raised)] ${
                     idx === filesData.breadcrumbs.length - 1
-                      ? "text-white font-medium bg-[var(--active)]"
+                      ? "text-[var(--text)] font-medium bg-[var(--active)]"
                       : "text-[var(--muted)]"
                   }`}
                 >
@@ -347,7 +349,7 @@ export function ExportsPage() {
 
           <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
             {filesError ? (
-              <div className="p-6 text-sm text-[#f06e84]">
+              <div className="p-6 text-sm text-[var(--danger-fg)]">
                 {filesError instanceof ApiError ? filesError.message : "读取切片目录失败。"}
               </div>
             ) : filesLoading ? (
@@ -371,7 +373,7 @@ export function ExportsPage() {
                           <button
                             type="button"
                             onClick={() => enterDir(item.relative_path)}
-                            className="flex items-center gap-2 text-white hover:text-[var(--accent)] font-medium"
+                            className="flex items-center gap-2 text-[var(--text)] hover:text-[var(--accent)] font-medium"
                           >
                             <Folder className="h-4 w-4 text-[var(--accent)]" />
                             {item.name}

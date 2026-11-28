@@ -15,6 +15,7 @@ import {
 import type { DetectionSegment, WaveformData } from "@/api/types";
 import { getClipColor } from "@/lib/clipColors";
 import { formatDuration, SEGMENT_LABEL_META } from "@/lib/format";
+import { useThemeStore } from "@/store/themeStore";
 import { useTimelineStore, type EditableSegment } from "@/store/timelineStore";
 
 interface StudioTimelineProps {
@@ -125,6 +126,7 @@ export function StudioTimeline({
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
   itemsRef.current = items;
+  const resolvedTheme = useThemeStore((s) => s.resolved);
   const isDraggingClip = dragState !== null;
   const isBoxCreating = boxCreate !== null;
 
@@ -320,7 +322,10 @@ export function StudioTimeline({
     const scaleX = canvas.width / w;
     ctx.scale(scaleX, dpr);
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "#09090b";
+    const rootStyle = getComputedStyle(document.documentElement);
+    const groundColor = rootStyle.getPropertyValue("--ground").trim() || "#09090b";
+    const waveBarColor = rootStyle.getPropertyValue("--wave-bar").trim() || "#3e3e48";
+    ctx.fillStyle = groundColor;
     ctx.fillRect(0, 0, w, h);
 
     const peaks = waveform.peaks;
@@ -328,7 +333,7 @@ export function StudioTimeline({
     const barW = Math.max(1, w / barCount);
     const midY = h / 2;
 
-    ctx.fillStyle = "#3e3e48";
+    ctx.fillStyle = waveBarColor;
     for (let i = 0; i < barCount; i++) {
       const s = Math.floor((i / barCount) * peaks.length);
       const e = Math.max(s + 1, Math.floor(((i + 1) / barCount) * peaks.length));
@@ -339,7 +344,7 @@ export function StudioTimeline({
       const barH = Math.max(2, p * (h - 6));
       ctx.fillRect(i * barW, midY - barH / 2, Math.max(1, barW - 0.5), barH);
     }
-  }, [waveform, timelineWidth]);
+  }, [waveform, timelineWidth, resolvedTheme]);
 
   // Clip block drag (move / resize left & right)
   useEffect(() => {
@@ -520,7 +525,7 @@ export function StudioTimeline({
               type="button"
               onClick={onGenerateWaveform}
               disabled={isGeneratingWaveform || !canEdit}
-              className="h-7 whitespace-nowrap shrink-0 rounded-md border border-[#4c3c1d] bg-[#2b2212] px-2.5 text-xs text-[#ebb44c] hover:bg-[#3a2d17] disabled:opacity-40"
+              className="h-7 whitespace-nowrap shrink-0 rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2.5 text-xs text-[var(--warn-fg)] hover:bg-[var(--warn-bg-hover)] disabled:opacity-40"
             >
               {isGeneratingWaveform ? "提取波形..." : "生成波形"}
             </button>
@@ -549,7 +554,7 @@ export function StudioTimeline({
             step={0.5}
             value={zoom}
             onChange={(e) => setZoom(Number(e.target.value))}
-            className="w-16 sm:w-20 h-1 accent-[#e8a23b] cursor-pointer"
+            className="w-16 sm:w-20 h-1 accent-[var(--accent)] cursor-pointer"
             title="时间轴缩放"
             aria-label="时间轴缩放"
           />
@@ -627,7 +632,7 @@ export function StudioTimeline({
               const rect = e.currentTarget.getBoundingClientRect();
               onSeek(pxToMs(e.clientX - rect.left) / 1000);
             }}
-            className="relative h-12 border-b border-[var(--rule)] bg-[#0d0d10] cursor-pointer"
+            className="relative h-12 border-b border-[var(--rule)] bg-[var(--track-ref-bg)] cursor-pointer"
           >
             <div className="sticky left-2 top-1 z-10 inline-flex items-center px-1 text-[11px] leading-none text-[var(--faint)] pointer-events-none">
               AI 参考（只读）
@@ -643,14 +648,14 @@ export function StudioTimeline({
                 ? {
                     left: `${left}px`,
                     width: `${w}px`,
-                    backgroundColor: `${meta.color}88`,
+                    backgroundColor: resolvedTheme === "light" ? `${meta.color}42` : `${meta.color}88`,
                     borderColor: `${meta.color}cc`,
                   }
                 : isInstrumental
                   ? {
                       left: `${left}px`,
                       width: `${w}px`,
-                      backgroundColor: `${meta.color}38`,
+                      backgroundColor: resolvedTheme === "light" ? `${meta.color}26` : `${meta.color}38`,
                       borderColor: `${meta.color}66`,
                     }
                   : {
@@ -672,8 +677,8 @@ export function StudioTimeline({
                   style={style}
                   className={`absolute top-5 bottom-1 rounded-sm border text-[11px] truncate px-1 text-left ${
                     isSinging
-                      ? "text-white font-medium hover:brightness-110 z-[1]"
-                      : "text-[var(--faint)] hover:brightness-125"
+                      ? "text-[var(--text)] font-medium hover:brightness-95 dark:hover:brightness-110 z-[1]"
+                      : "text-[var(--faint)] hover:brightness-95"
                   }`}
                 >
                   {isSinging && w > 36 ? meta.label : ""}
@@ -713,9 +718,9 @@ export function StudioTimeline({
                 addSegment(start, end);
               }
             }}
-            className="relative h-[68px] border-t border-[var(--border)] bg-[#0a0a0d] cursor-crosshair"
+            className="relative h-[68px] border-t border-[var(--border)] bg-[var(--track-clip-bg)] cursor-crosshair"
           >
-            <div className="sticky left-2 top-1 z-10 inline-flex items-center px-1 text-[11px] leading-none text-[#7ec2f5] pointer-events-none">
+            <div className="sticky left-2 top-1 z-10 inline-flex items-center px-1 text-[11px] leading-none text-[var(--info-fg)] pointer-events-none">
               剪辑轨道
             </div>
 
@@ -730,9 +735,9 @@ export function StudioTimeline({
                       msToPx(Math.min(boxCreate.anchorMs, boxCreate.currentMs))
                   )}px`,
                 }}
-                className="pointer-events-none absolute top-5 bottom-1.5 rounded border-2 border-dashed border-[#7ec2f5] bg-[#4c9be8]/20 z-20 flex items-center justify-center"
+                className="pointer-events-none absolute top-5 bottom-1.5 rounded border-2 border-dashed border-[var(--info-fg)] bg-[var(--info-bg)]/70 z-20 flex items-center justify-center"
               >
-                <span className="rounded bg-[var(--ground)] px-1.5 py-0.5 text-[11px] text-[#7ec2f5] tabular-nums whitespace-nowrap border border-[#223e57]">
+                <span className="rounded bg-[var(--ground)] px-1.5 py-0.5 text-[11px] text-[var(--info-fg)] tabular-nums whitespace-nowrap border border-[var(--info-border)]">
                   {formatDuration(Math.min(boxCreate.anchorMs, boxCreate.currentMs))} –{" "}
                   {formatDuration(Math.max(boxCreate.anchorMs, boxCreate.currentMs))}
                 </span>
@@ -773,15 +778,15 @@ export function StudioTimeline({
                   style={{
                     left: `${left}px`,
                     width: `${w}px`,
-                    backgroundColor: `${color}b8`,
-                    borderColor: isActive ? "#ffffff" : color,
+                    backgroundColor: resolvedTheme === "light" ? `${color}38` : `${color}b8`,
+                    borderColor: isActive ? "var(--text)" : color,
                   }}
                   className={`group absolute top-5 bottom-1.5 rounded border cursor-grab active:cursor-grabbing flex items-center px-2 text-xs transition-opacity ${
                     isActive
-                      ? "ring-1 ring-white z-10"
+                      ? "ring-1 ring-[var(--text)] z-10"
                       : isSelected
-                        ? "ring-1 ring-[#7ec2f5] z-[5]"
-                        : "hover:brightness-110"
+                        ? "ring-1 ring-[var(--info-fg)] z-[5]"
+                        : "hover:brightness-95"
                   }`}
                 >
                   {/* Left resize handle */}
@@ -802,14 +807,18 @@ export function StudioTimeline({
                       dragRef.current = nextDrag;
                       setDragState(nextDrag);
                     }}
-                    className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 rounded-l flex items-center justify-center"
+                    className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-[var(--text)]/20 rounded-l flex items-center justify-center"
                     title="拖动微调起点"
                   >
-                    <span className="h-4 w-0.5 rounded bg-white/70 opacity-0 group-hover:opacity-100" />
+                    <span className="h-4 w-0.5 rounded bg-[var(--text)]/60 opacity-0 group-hover:opacity-100" />
                   </div>
 
                   {/* Block label */}
-                  <div className="flex items-center gap-1 truncate pointer-events-none text-white">
+                  <div
+                    className={`flex items-center gap-1 truncate pointer-events-none ${
+                      resolvedTheme === "light" ? "text-[var(--text)]" : "text-white"
+                    }`}
+                  >
                     <span className="truncate font-medium">
                       {seg.sort_order}. {seg.title || "片段"}
                     </span>
@@ -817,7 +826,7 @@ export function StudioTimeline({
 
                   {/* Live tooltip while dragging */}
                   {isDraggingThis && (
-                    <div className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 z-30 rounded bg-[var(--ground)] border border-[var(--control)] px-2 py-0.5 text-[11px] text-white tabular-nums whitespace-nowrap">
+                    <div className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 z-30 rounded bg-[var(--ground)] border border-[var(--control)] px-2 py-0.5 text-[11px] text-[var(--text)] tabular-nums whitespace-nowrap">
                       {formatDuration(seg.start_ms)} - {formatDuration(seg.end_ms)} (
                       {formatDuration(seg.end_ms - seg.start_ms)})
                     </div>
@@ -841,10 +850,10 @@ export function StudioTimeline({
                       dragRef.current = nextDrag;
                       setDragState(nextDrag);
                     }}
-                    className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 rounded-r flex items-center justify-center"
+                    className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-[var(--text)]/20 rounded-r flex items-center justify-center"
                     title="拖动微调终点"
                   >
-                    <span className="h-4 w-0.5 rounded bg-white/70 opacity-0 group-hover:opacity-100" />
+                    <span className="h-4 w-0.5 rounded bg-[var(--text)]/60 opacity-0 group-hover:opacity-100" />
                   </div>
                 </div>
               );
@@ -854,7 +863,7 @@ export function StudioTimeline({
           {/* Scrubbable red playhead cursor */}
           <div
             style={{ left: `${playheadPx}px` }}
-            className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-[#e5566f] z-20"
+            className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-[var(--negative)] z-20"
           >
             <button
               type="button"
@@ -871,7 +880,7 @@ export function StudioTimeline({
                 style={{
                   borderLeft: "5px solid transparent",
                   borderRight: "5px solid transparent",
-                  borderTop: "7px solid #e5566f",
+                  borderTop: "7px solid var(--negative)",
                 }}
               />
             </button>
@@ -889,14 +898,14 @@ export function StudioTimeline({
                 className="inline-block h-2.5 w-2.5 rounded-sm shrink-0"
                 style={{ backgroundColor: getClipColor(Math.max(0, activeIndex)) }}
               />
-              <span className="font-medium text-white truncate max-w-44">
+              <span className="font-medium text-[var(--text)] truncate max-w-44">
                 {activeSegment.sort_order}. {activeSegment.title}
               </span>
               <span className="text-[var(--muted)] tabular-nums shrink-0">
                 <button
                   type="button"
                   onClick={() => onSeek(activeSegment.start_ms / 1000)}
-                  className="hover:text-white hover:underline"
+                  className="hover:text-[var(--text)] hover:underline"
                 >
                   {formatDuration(activeSegment.start_ms)}
                 </button>
@@ -904,7 +913,7 @@ export function StudioTimeline({
                 <button
                   type="button"
                   onClick={() => onSeek(activeSegment.end_ms / 1000)}
-                  className="hover:text-white hover:underline"
+                  className="hover:text-[var(--text)] hover:underline"
                 >
                   {formatDuration(activeSegment.end_ms)}
                 </button>
@@ -977,7 +986,7 @@ export function StudioTimeline({
             type="button"
             disabled={!activeSegment}
             onClick={() => activeSegment && deleteSegment(activeSegment.clientKey)}
-            className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[#4a232d] bg-[#1c1014] px-2 text-[#f06e84] hover:bg-[#29161b] disabled:opacity-40"
+            className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 text-[var(--danger-fg)] hover:bg-[var(--danger-bg-hover)] disabled:opacity-40"
             title="删除当前区间 (Delete)"
           >
             <Trash2 className="h-3.5 w-3.5" /> 删除
@@ -989,7 +998,7 @@ export function StudioTimeline({
             type="button"
             disabled={!hasCompletedAnalysis || isAutoGenerating}
             onClick={onAutoGenerateClips}
-            className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[#4c3c1d] bg-[#2b2212] px-2.5 text-[#ebb44c] hover:bg-[#3a2d17] disabled:opacity-40"
+            className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2.5 text-[var(--warn-fg)] hover:bg-[var(--warn-bg-hover)] disabled:opacity-40"
             title={`根据 AI 识别出的密集唱歌区（${autoClipMinSec}–${autoClipMaxSec} 秒）自动创建剪辑区间`}
           >
             <Sparkles className="h-3.5 w-3.5" />

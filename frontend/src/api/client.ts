@@ -19,6 +19,7 @@ import type {
   StartAnalysisResponse,
   SystemStatus,
   TaskLogItem,
+  TestRecordingPatternResponse,
   User,
   ValidateDirResponse,
   WaveformData,
@@ -88,7 +89,7 @@ export const api = {
     path?: string;
     only_supported?: boolean;
     search?: string;
-    sort_by?: "name" | "size" | "mtime";
+    sort_by?: "recorded_at" | "name" | "size" | "mtime";
     sort_order?: "asc" | "desc";
     page?: number;
     page_size?: number;
@@ -176,6 +177,16 @@ export const api = {
     const qs = new URLSearchParams({ kind });
     if (path) qs.set("path", path);
     return request<DirectoryBrowseResponse>(`/api/settings/browse-roots?${qs.toString()}`);
+  },
+  testRecordingPattern(payload: {
+    filename_pattern: string;
+    dir_pattern: string;
+    sample_path: string;
+  }) {
+    return request<TestRecordingPatternResponse>("/api/settings/test-recording-pattern", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   },
   getProjectWaveform(projectId: number) {
     return request<WaveformData>(`/api/projects/${projectId}/waveform`);

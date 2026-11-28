@@ -1,8 +1,9 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, CheckCircle2, Folder, FolderOpen, Save, ShieldAlert } from "lucide-react";
+import { ArrowUp, CheckCircle2, FlaskConical, Folder, FolderOpen, RotateCcw, Save, ShieldAlert } from "lucide-react";
 import { api, ApiError } from "@/api/client";
-import type { SettingsData } from "@/api/types";
+import type { SettingsData, TestRecordingPatternResponse } from "@/api/types";
+import { RECORDING_PATTERN_PRESETS } from "@/lib/recordingGroup";
 
 function formatSecHint(sec?: number): string {
   const s = Number(sec);
@@ -29,6 +30,8 @@ export function SettingsPage() {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [pickerKind, setPickerKind] = useState<"recording" | "export" | null>(null);
   const [pickerPath, setPickerPath] = useState<string | undefined>(undefined);
+  const [samplePath, setSamplePath] = useState(RECORDING_PATTERN_PRESETS[0].samplePath);
+  const [patternTestResult, setPatternTestResult] = useState<TestRecordingPatternResponse | null>(null);
 
   useEffect(() => {
     if (settings) {
@@ -42,6 +45,10 @@ export function SettingsPage() {
         ai_device_preference: settings.ai_device_preference,
         auto_clip_min_duration_sec: settings.auto_clip_min_duration_sec ?? 120,
         auto_clip_max_duration_sec: settings.auto_clip_max_duration_sec ?? 300,
+        recording_filename_pattern:
+          settings.recording_filename_pattern ?? RECORDING_PATTERN_PRESETS[0].filenamePattern,
+        recording_dir_pattern:
+          settings.recording_dir_pattern ?? RECORDING_PATTERN_PRESETS[0].dirPattern,
       });
     }
   }, [settings]);
@@ -63,6 +70,25 @@ export function SettingsPage() {
     },
   });
 
+  const testPatternMutation = useMutation({
+    mutationFn: () =>
+      api.testRecordingPattern({
+        filename_pattern: form.recording_filename_pattern ?? "",
+        dir_pattern: form.recording_dir_pattern ?? "",
+        sample_path: samplePath,
+      }),
+    onSuccess: (res) => {
+      setPatternTestResult(res);
+    },
+    onError: (err) => {
+      setPatternTestResult({
+        valid: false,
+        error: err instanceof ApiError ? err.message : "测试解析失败",
+        parsed: null,
+      });
+    },
+  });
+
   const saveMutation = useMutation({
     mutationFn: () => {
       const payload: Partial<SettingsData> = {
@@ -73,6 +99,8 @@ export function SettingsPage() {
         ai_device_preference: form.ai_device_preference,
         auto_clip_min_duration_sec: Number(form.auto_clip_min_duration_sec ?? 120),
         auto_clip_max_duration_sec: Number(form.auto_clip_max_duration_sec ?? 300),
+        recording_filename_pattern: form.recording_filename_pattern ?? "",
+        recording_dir_pattern: form.recording_dir_pattern ?? "",
       };
       if (settings?.can_manage_paths) {
         payload.recording_dir = form.recording_dir;
@@ -83,6 +111,8 @@ export function SettingsPage() {
     onSuccess: (updated) => {
       queryClient.setQueryData(["settings"], updated);
       queryClient.invalidateQueries({ queryKey: ["files"] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard", "summary"] });
       setMessage({ ok: true, text: "系统设置已保存并生效。" });
     },
     onError: (err) => {
@@ -118,7 +148,7 @@ export function SettingsPage() {
     <div className="space-y-5 w-full">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-white">系统设置</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">系统设置</h1>
           <p className="text-[13px] text-[var(--faint)] mt-0.5">
             录制目录（只读源）与切片目录（输出目标）仅限管理员在允许根目录内配置。
           </p>
@@ -126,7 +156,7 @@ export function SettingsPage() {
       </div>
 
       {!settings.can_manage_paths && (
-        <div className="rounded-md border border-[#4c3c1d] bg-[#2b2212] p-3 text-[13px] text-[#ebb44c] flex items-center gap-2">
+        <div className="rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] p-3 text-[13px] text-[var(--warn-fg)] flex items-center gap-2">
           <ShieldAlert className="h-4 w-4 shrink-0" />
           当前账号为普通操作员权限，不可查看或修改服务器目录配置。
         </div>
@@ -136,8 +166,8 @@ export function SettingsPage() {
         <div
           className={`rounded-md border px-3.5 py-2.5 text-[13px] flex items-center gap-2 ${
             message.ok
-              ? "border-[#214230] bg-[#14261c] text-[#57d18c]"
-              : "border-[#4a232d] bg-[#29161b] text-[#f06e84]"
+              ? "border-[var(--ok-border)] bg-[var(--ok-bg)] text-[var(--ok-fg)]"
+              : "border-[var(--danger-border)] bg-[var(--danger-surface)] text-[var(--danger-fg)]"
           }`}
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -149,7 +179,7 @@ export function SettingsPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:items-stretch">
           {settings.can_manage_paths && (
             <section className="lg:col-span-8 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 space-y-4">
-              <h2 className="text-sm font-medium text-white">服务端目录配置</h2>
+              <h2 className="text-sm font-medium text-[var(--text)]">服务端目录配置</h2>
 
               <div className="space-y-1.5">
                 <label className="block text-[13px] font-medium text-[var(--muted)]">
@@ -160,7 +190,7 @@ export function SettingsPage() {
                     type="text"
                     value={form.recording_dir ?? ""}
                     onChange={(e) => setForm((prev) => ({ ...prev, recording_dir: e.target.value }))}
-                    className="h-9 flex-1 rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-[13px] text-white focus:border-[var(--accent)] focus:outline-none"
+                    className="h-9 flex-1 rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -180,7 +210,7 @@ export function SettingsPage() {
                         path: form.recording_dir ?? "",
                       })
                     }
-                    className="h-9 whitespace-nowrap rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-[13px] text-[var(--muted)] hover:text-white hover:bg-[var(--raised)]"
+                    className="h-9 whitespace-nowrap rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-[13px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)]"
                   >
                     校验权限
                   </button>
@@ -196,7 +226,7 @@ export function SettingsPage() {
                     type="text"
                     value={form.export_dir ?? ""}
                     onChange={(e) => setForm((prev) => ({ ...prev, export_dir: e.target.value }))}
-                    className="h-9 flex-1 rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-[13px] text-white focus:border-[var(--accent)] focus:outline-none"
+                    className="h-9 flex-1 rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -216,7 +246,7 @@ export function SettingsPage() {
                         path: form.export_dir ?? "",
                       })
                     }
-                    className="h-9 whitespace-nowrap rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-[13px] text-[var(--muted)] hover:text-white hover:bg-[var(--raised)]"
+                    className="h-9 whitespace-nowrap rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-[13px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)]"
                   >
                     校验写入
                   </button>
@@ -232,7 +262,7 @@ export function SettingsPage() {
                         <button
                           type="button"
                           onClick={() => setPickerPath(pickerData.parent_path ?? undefined)}
-                          className="h-7 inline-flex items-center gap-1 rounded border border-[var(--control)] px-2 text-[var(--muted)] hover:text-white"
+                          className="h-7 inline-flex items-center gap-1 rounded border border-[var(--control)] px-2 text-[var(--muted)] hover:text-[var(--text)]"
                         >
                           <ArrowUp className="h-3 w-3" /> 上级
                         </button>
@@ -254,7 +284,7 @@ export function SettingsPage() {
                       <button
                         type="button"
                         onClick={() => setPickerKind(null)}
-                        className="text-[var(--faint)] hover:text-white"
+                        className="text-[var(--faint)] hover:text-[var(--text)]"
                       >
                         取消
                       </button>
@@ -266,7 +296,7 @@ export function SettingsPage() {
                         key={d.path}
                         type="button"
                         onClick={() => setPickerPath(d.path)}
-                        className="flex items-center gap-1.5 text-left rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--muted)] hover:border-[var(--control)] hover:text-white truncate"
+                        className="flex items-center gap-1.5 text-left rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[var(--muted)] hover:border-[var(--control)] hover:text-[var(--text)] truncate"
                       >
                         <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--faint)]" />
                         <span className="truncate">{d.name}</span>
@@ -285,11 +315,11 @@ export function SettingsPage() {
             className={`${settings.can_manage_paths ? "lg:col-span-4" : "lg:col-span-12"} rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 flex flex-col justify-between gap-3 text-[13px]`}
           >
             <div className="space-y-3">
-              <h2 className="text-sm font-medium text-white">当前计算与工具环境</h2>
+              <h2 className="text-sm font-medium text-[var(--text)]">当前计算与工具环境</h2>
               <div className="divide-y divide-[var(--rule)]">
                 <div className="py-2 flex items-center justify-between gap-2">
                   <span className="text-[var(--muted)]">推理设备</span>
-                  <span className="text-white uppercase font-medium">
+                  <span className="text-[var(--text)] uppercase font-medium">
                     {sys?.active_compute_device ?? "—"}
                   </span>
                 </div>
@@ -414,7 +444,7 @@ export function SettingsPage() {
                 }))
               }
               disabled={!settings.can_manage_paths}
-              className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-white tabular-nums focus:border-[var(--accent)] focus:outline-none"
+              className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-[var(--text)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
 
@@ -440,8 +470,154 @@ export function SettingsPage() {
                 }))
               }
               disabled={!settings.can_manage_paths}
-              className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-white tabular-nums focus:border-[var(--accent)] focus:outline-none"
+              className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-[var(--text)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
             />
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 space-y-4 text-[13px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-medium text-[var(--text)]">录播文件名解析规则</h2>
+              <p className="text-xs text-[var(--faint)] mt-0.5">
+                命名分组：<code className="text-[var(--muted)]">(?P&lt;room_id&gt;)</code>{" "}
+                <code className="text-[var(--muted)]">(?P&lt;streamer&gt;)</code>{" "}
+                <code className="text-[var(--muted)]">(?P&lt;date&gt;)</code>{" "}
+                <code className="text-[var(--muted)]">(?P&lt;time&gt;)</code>{" "}
+                <code className="text-[var(--muted)]">(?P&lt;title&gt;)</code>（兼容{" "}
+                <code className="text-[var(--muted)]">(?&lt;...&gt;)</code>）
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {RECORDING_PATTERN_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={!settings.can_manage_paths}
+                  onClick={() => {
+                    setForm((prev) => ({
+                      ...prev,
+                      recording_filename_pattern: preset.filenamePattern,
+                      recording_dir_pattern: preset.dirPattern,
+                    }));
+                    setSamplePath(preset.samplePath);
+                    setPatternTestResult(null);
+                  }}
+                  className="h-7 rounded border border-[var(--control)] bg-[var(--raised)] px-2.5 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
+                >
+                  {preset.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                disabled={!settings.can_manage_paths}
+                onClick={() => {
+                  const def = RECORDING_PATTERN_PRESETS[0];
+                  setForm((prev) => ({
+                    ...prev,
+                    recording_filename_pattern: def.filenamePattern,
+                    recording_dir_pattern: def.dirPattern,
+                  }));
+                  setPatternTestResult(null);
+                }}
+                className="h-7 inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)] disabled:opacity-40"
+              >
+                <RotateCcw className="h-3 w-3" />
+                恢复默认
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="block font-medium text-[var(--muted)]">文件名解析正则</label>
+              <input
+                type="text"
+                value={form.recording_filename_pattern ?? ""}
+                onChange={(e) => {
+                  setPatternTestResult(null);
+                  setForm((prev) => ({ ...prev, recording_filename_pattern: e.target.value }));
+                }}
+                disabled={!settings.can_manage_paths}
+                placeholder={RECORDING_PATTERN_PRESETS[0].filenamePattern}
+                className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 font-mono text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block font-medium text-[var(--muted)]">主播目录解析正则</label>
+              <input
+                type="text"
+                value={form.recording_dir_pattern ?? ""}
+                onChange={(e) => {
+                  setPatternTestResult(null);
+                  setForm((prev) => ({ ...prev, recording_dir_pattern: e.target.value }));
+                }}
+                disabled={!settings.can_manage_paths}
+                placeholder={RECORDING_PATTERN_PRESETS[0].dirPattern}
+                className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 font-mono text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-md border border-[var(--rule)] bg-[var(--ground)] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={samplePath}
+                onChange={(e) => setSamplePath(e.target.value)}
+                aria-label="规则测试样例路径"
+                placeholder="输入样例相对路径或文件名，如 9234980-说说Crystal/录制-9234980-20260129-185504-365-歌回.flv"
+                className="h-8 flex-1 min-w-[240px] rounded border border-[var(--control)] bg-[var(--surface)] px-2.5 text-xs text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={testPatternMutation.isPending || !samplePath.trim()}
+                onClick={() => testPatternMutation.mutate()}
+                className="h-8 inline-flex items-center gap-1.5 rounded border border-[var(--control)] bg-[var(--raised)] px-3 text-xs text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40 shrink-0"
+              >
+                <FlaskConical className="h-3.5 w-3.5 text-[var(--accent)]" />
+                {testPatternMutation.isPending ? "测试中..." : "测试解析"}
+              </button>
+            </div>
+
+            {patternTestResult && (
+              <div className="text-xs flex flex-wrap items-center gap-2">
+                {!patternTestResult.valid ? (
+                  <span className="text-[var(--danger-fg)]">{patternTestResult.error}</span>
+                ) : patternTestResult.parsed?.matched ? (
+                  <>
+                    <span className="rounded border border-[var(--ok-border)] bg-[var(--ok-bg)] px-2 py-0.5 text-[var(--ok-fg)]">
+                      匹配成功
+                    </span>
+                    {patternTestResult.parsed.streamer_name && (
+                      <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[var(--text)]">
+                        主播：{patternTestResult.parsed.streamer_name}
+                      </span>
+                    )}
+                    {patternTestResult.parsed.room_id && (
+                      <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[var(--muted)] tabular-nums">
+                        房间：{patternTestResult.parsed.room_id}
+                      </span>
+                    )}
+                    {(patternTestResult.parsed.recorded_at || patternTestResult.parsed.recorded_date) && (
+                      <span className="rounded border border-[var(--info-border)] bg-[var(--info-bg)] px-2 py-0.5 text-[var(--info-fg)] tabular-nums">
+                        时间：{patternTestResult.parsed.recorded_at ?? patternTestResult.parsed.recorded_date}
+                      </span>
+                    )}
+                    {patternTestResult.parsed.stream_title && (
+                      <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[var(--text)]">
+                        标题：{patternTestResult.parsed.stream_title}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-[var(--warn-fg)]">
+                    正则语法有效，但未匹配该样例路径（请检查分隔符或命名分组）。
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </section>
 

@@ -52,7 +52,7 @@ export function ClipRegionList({
       {/* Header */}
       <div className="px-3.5 py-2.5 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <h3 className="text-[13px] font-semibold text-white">剪辑区间 ({items.length})</h3>
+          <h3 className="text-[13px] font-semibold text-[var(--text)]">剪辑区间 ({items.length})</h3>
           {items.length > 0 && (
             <span className="text-[11px] text-[var(--faint)] tabular-nums">
               合计 {formatDuration(totalClipMs)}
@@ -78,7 +78,7 @@ export function ClipRegionList({
                   clearAllSegments();
                 }
               }}
-              className="h-7 rounded-md border border-[#4a232d] bg-[#1c1014] px-2 text-[#f06e84] hover:bg-[#29161b]"
+              className="h-7 rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 text-[var(--danger-fg)] hover:bg-[var(--danger-bg-hover)]"
             >
               清空
             </button>
@@ -117,7 +117,7 @@ export function ClipRegionList({
                   isActive
                     ? "bg-[var(--active)]"
                     : isSelected
-                      ? "bg-[#162230]"
+                      ? "bg-[var(--info-bg)]"
                       : "hover:bg-[var(--surface)]"
                 }`}
               >
@@ -139,11 +139,11 @@ export function ClipRegionList({
                     }}
                     onChange={(e) => commitUpdate(seg.clientKey, { title: e.target.value })}
                     aria-label={`片段 ${seg.sort_order} 名称`}
-                    className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-medium text-white hover:border-[var(--control)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
+                    className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-medium text-[var(--text)] hover:border-[var(--control)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
                   />
 
                   {seg.is_exported && (
-                    <span className="rounded bg-[#14261c] border border-[#214230] px-1.5 py-0.5 text-[11px] text-[#57d18c] shrink-0">
+                    <span className="rounded bg-[var(--ok-bg)] border border-[var(--ok-border)] px-1.5 py-0.5 text-[11px] text-[var(--ok-fg)] shrink-0">
                       已导出
                     </span>
                   )}
@@ -171,7 +171,7 @@ export function ClipRegionList({
                       }}
                       title="仅导出此片段"
                       aria-label="仅导出此片段"
-                      className="h-6 w-6 inline-flex items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[#57d18c] hover:bg-[var(--raised)]"
+                      className="h-6 w-6 inline-flex items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ok-fg)] hover:bg-[var(--raised)]"
                     >
                       <Scissors className="h-3 w-3" />
                     </button>
@@ -183,7 +183,7 @@ export function ClipRegionList({
                       }}
                       title="删除此区间"
                       aria-label="删除此区间"
-                      className="h-6 w-6 inline-flex items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[#f06e84] hover:bg-[var(--raised)]"
+                      className="h-6 w-6 inline-flex items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--danger-fg)] hover:bg-[var(--raised)]"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -199,7 +199,7 @@ export function ClipRegionList({
                       selectSegment(seg.clientKey, false);
                       onSeek(seg.start_ms / 1000);
                     }}
-                    className="text-[var(--muted)] hover:text-white whitespace-nowrap"
+                    className="text-[var(--muted)] hover:text-[var(--text)] whitespace-nowrap"
                     title="点击跳转到此区间起点"
                   >
                     {formatDuration(seg.start_ms)} – {formatDuration(seg.end_ms)}
