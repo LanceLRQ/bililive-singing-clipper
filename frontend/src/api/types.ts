@@ -21,6 +21,10 @@ export interface TestRecordingPatternResponse {
 }
 
 export interface SettingsData {
+  onboarding_completed: boolean;
+  hf_endpoint: string;
+  ffmpeg_path: string;
+  ffprobe_path: string;
   can_manage_paths: boolean;
   desktop_mode: boolean;
   allow_any_local_dirs: boolean;
@@ -242,9 +246,34 @@ export interface SystemStatus {
   ffmpeg_available: boolean;
   ffprobe_available: boolean;
   ffmpeg_version: string | null;
+  ffmpeg_path: string | null;
+  ffprobe_path: string | null;
   gpu_available: boolean;
   gpus: GpuInfo[];
   active_compute_device: string;
+}
+
+export interface ModelStatusItem {
+  key: string;
+  repo_id: string;
+  display_name: string;
+  role: string;
+  required: boolean;
+  status: "bundled" | "cached" | "downloading" | "missing" | "error";
+  source: "bundled" | "cached" | "none";
+  size_bytes: number;
+  expected_size_bytes: number;
+  progress: number;
+  downloaded_bytes: number;
+  local_path: string | null;
+  error_message: string | null;
+}
+
+export interface ModelsStatusResponse {
+  models: ModelStatusItem[];
+  downloading: boolean;
+  hf_endpoint: string;
+  ai_runtime_available: boolean;
 }
 
 export interface WaveformData {

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { api } from "@/api/client";
 import { getDesktopBackendConfig, getSidecarLogs, isTauriRuntime, restartSidecar } from "@/lib/desktop";
+import { DesktopOnboardingWizard } from "@/components/DesktopOnboardingWizard";
 import { Layout } from "@/components/Layout";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { ExportsPage } from "@/pages/ExportsPage";
@@ -35,11 +36,19 @@ function ProtectedShell() {
     enabled: !desktop || service.data?.status === "ready",
     retry: false,
   });
+  const settings = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.getSettings,
+    enabled: desktop && service.data?.status === "ready" && Boolean(user),
+  });
   const restart = useMutation({
     mutationFn: restartSidecar,
     onSuccess: async () => {
       await service.refetch();
-      await queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["auth", "me"] }),
+        queryClient.invalidateQueries({ queryKey: ["settings"] }),
+      ]);
     },
   });
   const failure = restart.error || service.error || service.data?.error ||
@@ -89,6 +98,32 @@ function ProtectedShell() {
 
   if (isError || !user) {
     return <Navigate to="/login" replace />;
+  }
+
+  if (desktop) {
+    if (!settings.data) {
+      return (
+        <main className="flex min-h-screen items-center justify-center bg-[var(--ground)] p-6 text-sm text-[var(--muted)]">
+          {settings.error ? (
+            <div className="space-y-3 text-center">
+              <p role="alert" className="text-[var(--danger-fg)]">无法读取本地设置：{settings.error.message}</p>
+              <button type="button" disabled={settings.isFetching} onClick={() => void settings.refetch()} className="rounded-md bg-[var(--primary-bg)] px-3 py-2 text-[var(--primary-ink)] disabled:opacity-50">
+                重试
+              </button>
+            </div>
+          ) : <p role="status">正在读取本地设置…</p>}
+        </main>
+      );
+    }
+    if (!settings.data.onboarding_completed) {
+      return (
+        <DesktopOnboardingWizard
+          mode="initial"
+          settings={settings.data}
+          onCompleted={(updated) => queryClient.setQueryData(["settings"], updated)}
+        />
+      );
+    }
   }
 
   return <Layout user={user} />;

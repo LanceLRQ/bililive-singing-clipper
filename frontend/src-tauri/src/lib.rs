@@ -62,10 +62,50 @@ async fn pick_directory(
 }
 
 #[tauri::command]
+async fn pick_file(
+    window: Window,
+    title: Option<String>,
+    default_path: Option<String>,
+) -> Result<Option<PathBuf>, String> {
+    let mut dialog = window.dialog().file().set_parent(&window);
+    if let Some(title) = title {
+        dialog = dialog.set_title(title);
+    }
+    if let Some(path) = default_path.as_deref().map(Path::new) {
+        if path.is_dir() {
+            dialog = dialog.set_directory(path);
+        } else if let Some(parent) = path.parent().filter(|p| p.is_dir()) {
+            dialog = dialog.set_directory(parent);
+        }
+    }
+    let (send, receive) = tokio::sync::oneshot::channel();
+    dialog.pick_file(move |file| {
+        let _ = send.send(file);
+    });
+    receive
+        .await
+        .map_err(|err| err.to_string())?
+        .map(|file| file.into_path().map_err(|err| err.to_string()))
+        .transpose()
+}
+
+#[tauri::command]
+async fn open_app_bin_dir(state: State<'_, DesktopState>) -> Result<PathBuf, String> {
+    let bin_dir = state.sidecar.lock().unwrap().config().data_dir.join("bin");
+    std::fs::create_dir_all(&bin_dir).map_err(|err| err.to_string())?;
+    open_existing_path(bin_dir.clone()).await?;
+    Ok(bin_dir)
+}
+
+#[tauri::command]
 async fn open_path_in_os(path: String) -> Result<(), String> {
     if path.trim().is_empty() || !Path::new(&path).exists() {
         return Err("路径不存在".into());
     }
+    open_existing_path(path.into()).await
+}
+
+async fn open_existing_path(path: PathBuf) -> Result<(), String> {
     // 使用绝对路径单独传参，文件名中的空格和选项字符按字面量处理。
     let path = std::env::current_dir()
         .map_err(|err| err.to_string())?
@@ -164,6 +204,8 @@ pub fn run() {
             get_sidecar_logs,
             restart_sidecar,
             pick_directory,
+            pick_file,
+            open_app_bin_dir,
             open_path_in_os
         ])
         .on_window_event(|window, event| {

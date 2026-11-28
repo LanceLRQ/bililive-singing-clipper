@@ -9,12 +9,13 @@
 | macOS | 选择与 Mac 芯片架构匹配的构建，打开 `.dmg`，把应用拖入“应用程序”后启动。也可以直接运行本机构建的 `.app`。 |
 | Windows x64 | 运行 `-setup.exe`（NSIS）或 `.msi` 安装，随后从开始菜单启动。窗口使用 Microsoft Edge WebView2，在缺少该组件的机器上安装 Evergreen Runtime。[Microsoft WebView2 下载](https://developer.microsoft.com/microsoft-edge/webview2/) |
 
-安装包携带 Python 后端及其打包时选定的依赖。预览探测、波形、分析音轨和导出还需要与本机系统匹配的 `ffmpeg` 和 `ffprobe`。仓库的默认打包配置只收集 Sidecar 目录，FFmpeg 工具须另行准备。macOS 可执行 `brew install ffmpeg`。Windows 可从 FFmpeg 下载页选择 Windows 构建，解压后将包含两个可执行文件的 `bin` 目录加入用户 `PATH`，再重新启动桌面应用。[FFmpeg 下载](https://ffmpeg.org/download.html)
+首次启动会打开桌面环境引导。
 
-1. 打开“设置”，用原生文件夹选择器分别选择可读的“录制目录”和可写的“切片目录”并保存。选两个互不包含的目录，原始录制保留在前者。
-2. 在录制目录中打开视频项目。可以播放、拖动进度、生成波形，并在时间轴上调整和保存剪辑区间。
-3. 使用 AI 版时，点击“开始 AI 识别”。首次运行需能访问模型下载端点，权重写入本机缓存。音视频在本机处理。识别结果、人工修改的区间、导出任务分别保存。再次打开相同文件可复用识别结果。点击“重新识别”并确认会产生新版本。
-4. 确定区间后点击“确认并导出”，检查区间和输出设置，再提交。可在“切片任务”中查看进度，完成后在选定的切片目录中取文件。
+1. **选择工作目录。** 用原生文件夹选择器选择可读的录制目录和可写的切片输出目录，点击「保存并继续」校验。两个目录不能互相包含。
+2. **检测 FFmpeg 与计算环境。** 核对 FFmpeg、FFprobe 的状态、路径与计算设备。工具缺失时可安装系统版本、从文件选择器指定路径，或将可执行文件放入「打开应用 bin 目录」打开的文件夹，再点「重新检测」。
+3. **准备 AI 模型。** 默认 AI 包内置 SMAD（约 3.2 MiB）和 AST（约 330 MiB，safetensors），可离线运行识别。模型缺失时可选择国内镜像 `https://hf-mirror.com`、官方源 `https://huggingface.co` 或填写自定义 URL，再下载单个模型或全部缺失模型。也可以跳过下载，稍后在「系统设置」中管理模型。Lite 版可浏览视频、手工标点和切片导出。
+
+进入工作台后，从录制目录打开视频项目，播放并调整时间轴。AI 版可点击「开始 AI 识别」，或复用同一文件的识别结果。人工确认区间后点击「确认并导出」，在「切片任务」中查看进度。需要重配环境时，在「系统设置」中点击「重新打开环境引导」。
 
 ### 数据和媒体工具的位置
 
@@ -24,12 +25,7 @@
 | --- | --- |
 | `~/Library/Application Support/com.bililive.singing-clipper/` | `%APPDATA%\com.bililive.singing-clipper\` |
 
-桌面外壳依次检查 `FFMPEG_PATH` / `FFPROBE_PATH` 指定的可执行文件、应用资源目录的 `bin/`、上述应用数据目录的 `bin/`、`PATH` 及平台常见安装位置（如 Homebrew、WinGet、Scoop、Chocolatey 和 Program Files）。从 Finder 或开始菜单启动时，可直接将两份可执行文件放入应用数据目录的 `bin/`。打开工作台查看 FFmpeg、FFprobe 检测状态。终端里可用以下命令检查所安装的版本。
-
-```sh
-ffmpeg -version
-ffprobe -version
-```
+未指定自定义路径时，桌面外壳启动时依次检查 `FFMPEG_PATH` / `FFPROBE_PATH`、应用资源的 `bin/`、应用数据的 `bin/`、`PATH` 及平台常见安装位置。自定义路径保存后立即生效，清空对应字段即可恢复自动检测。打开应用 `bin/` 与重新检测的操作均可在引导和「系统设置」中使用。
 
 ## 从源码开发
 
@@ -76,62 +72,62 @@ pnpm tauri:dev
 
 开发时，已指定且存在的 `BSC_SIDECAR_BIN` 优先。默认使用 `backend/.venv` 的 Python 启动 `-m app.desktop_entry`，也可用 `BSC_PYTHON_BIN` 指定解释器。设置 `BSC_PREFER_PACKAGED_SIDECAR=1` 后优先测试冻结产物。外壳查找资源目录的 `resources/sidecar/`、`sidecar/`。开发时还可找到源码树中的 `frontend/src-tauri/resources/sidecar/`。系统 Python 只作开发回退。安装版使用已打包的后端。
 
-## 构建基础版或 AI 版
+## 本地便携打包（推荐，无 GitHub Actions）
 
-在目标系统和目标 CPU 架构上先生成 Sidecar，再构建 Tauri 安装包。两个版本共用产物目录，每次构建前确认所需版本。[PyInstaller 的平台与目录式打包](https://pyinstaller.org/en/stable/operating-mode.html)
+在目标操作系统与 CPU 架构上安装上节的构建工具，然后从仓库根目录运行本地脚本。Shell 与 PowerShell 脚本都调用 `scripts/build_desktop.py`，按选项准备模型、媒体工具与 Python Sidecar，再构建 Tauri 安装包。各变体共用资源和输出目录。
 
-| 版本 | 内容与用途 |
-| --- | --- |
-| 基础版 | FastAPI、SQLite、Alembic 迁移及本地任务执行器，可播放、生成波形、人工剪辑和导出。适合调试界面、验证安装和退出。AI 识别需要 AI 版。 |
-| AI 版 | 在上述功能上打入当前环境的 PyTorch、Transformers、librosa、NumPy、SciPy、safetensors 及 Hugging Face Hub。模型权重按需下载到 `models/huggingface/`。 |
-
-以下两组选其一。从仓库根目录进入 `backend` 后执行。基础版命令在两种系统上相同。
+macOS 或使用 Bash 的本地环境：
 
 ```sh
-cd backend
-uv sync --locked --python 3.11
-uv pip install pyinstaller
-uv run --no-sync python ../scripts/build_desktop_sidecar.py
+./scripts/build_desktop.sh
+./scripts/build_desktop.sh --variant lite
+./scripts/build_desktop.sh --models smad --hf-endpoint https://huggingface.co
+./scripts/build_desktop.sh --ffmpeg-dir ./portable-ffmpeg/bin --bundle-ffmpeg
 ```
 
-AI 版先同步项目的 `ai` 依赖，然后单独安装匹配平台的 PyTorch。macOS 可用以下命令，支持 MPS 的 Apple Silicon 可使用 GPU。可用设备的自动选择顺序是 CUDA、MPS、CPU。
-
-```sh
-cd backend
-uv sync --locked --python 3.11 --extra ai
-uv pip install pyinstaller torch
-uv run --no-sync python ../scripts/build_desktop_sidecar.py --with-ai
-```
-
-Windows x64 的 CPU 版示例见下。需要 NVIDIA 加速时，在 PyTorch 官方安装页选择 Windows、Pip 和与本机驱动匹配的 CUDA 构建，将示例中安装 `torch` 的索引替换为官方给出的索引，随后运行检测命令。检测值为 `True` 才表示此解释器可用 CUDA。检测值为 `False` 时，应用选择 CPU 推理。CPU 推理仍需要 PyTorch 和模型权重。[PyTorch 安装选择器](https://pytorch.org/get-started/locally/)
+Windows x64（PowerShell）：
 
 ```powershell
-cd backend
-uv sync --locked --python 3.11 --extra ai
-uv pip install pyinstaller
-uv pip install torch --index-url https://download.pytorch.org/whl/cpu
-uv run --no-sync python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"
-uv run --no-sync python ../scripts/build_desktop_sidecar.py --with-ai
+.\scripts\build_desktop.ps1
+.\scripts\build_desktop.ps1 -Variant lite
+.\scripts\build_desktop.ps1 -Torch cu124 -FfmpegDir .\portable-ffmpeg\bin
+.\scripts\build_desktop.ps1 -Models none -NoBundleFfmpeg
 ```
 
-`uv run --no-sync` 使用刚刚安装好额外依赖的环境。脚本检查必需模块，调用 `backend/desktop_sidecar.spec` 生成 PyInstaller 的目录式产物，最后运行产物的 `--help`。可执行文件为 `frontend/src-tauri/resources/sidecar/bsc-sidecar`（Windows 为 `bsc-sidecar.exe`），发布时须保留同目录的 `_internal/`。脚本的自检只覆盖进程启动。实际推理应使用下面的录制样本验证。
-
-保持在 `backend` 目录，完成 Tauri 构建。
+也可用 Python 3.11 或以上版本直接调用。在 Windows 用 `python` 替换 `python3`。
 
 ```sh
-cd ../frontend
-pnpm install --frozen-lockfile
-pnpm tauri:build
+python3 scripts/build_desktop.py --help
+python3 scripts/build_desktop.py --variant ai --refresh-models --skip-tauri
+python3 scripts/build_desktop.py --variant ai --skip-sidecar
 ```
 
-默认构建输出在 `frontend/src-tauri/target/release/bundle/`。macOS 在 `macos/` 中生成 `.app`、在 `dmg/` 中生成磁盘映像。Windows 在 `nsis/`、`msi/` 中生成相应安装程序。Windows 首次打包需允许 Tauri 获取打包工具。若 `light.exe` 构建 MSI 报错，可按 Tauri 指南检查 Windows 的 VBSCRIPT 可选功能。面向其他用户分发时，macOS 可用 Developer ID 签名并公证，Windows 可用受信任的代码签名证书签署产物。[Tauri macOS 分发](https://v2.tauri.app/distribute/dmg/) · [Tauri Windows 安装包](https://v2.tauri.app/distribute/windows-installer/)
+| Shell / Python 参数 | PowerShell 参数 | 作用 |
+| --- | --- | --- |
+| `--variant ai\|lite` | `-Variant` | 默认为 AI 版，含本地 AI 依赖。Lite 版支持播放、波形、人工剪辑与导出。 |
+| `--models all\|smad\|none` | `-Models` | 内置全部模型、仅 SMAD 或不内置。AI 版默认 `all`，Lite 版默认 `none`。 |
+| `--hf-endpoint URL` | `-HfEndpoint` | 构建时下载模型的镜像。默认使用 `HF_ENDPOINT`，未设置时使用 `https://hf-mirror.com`。 |
+| `--torch default\|cpu\|cu124\|cu121\|cu118` | `-Torch` | 选择 AI 版的 PyTorch 构建。macOS 使用 `default`，Windows NVIDIA GPU 可按驱动选择 CUDA 构建。 |
+| `--ffmpeg-dir DIR` | `-FfmpegDir` | 指定同时包含 FFmpeg、FFprobe 和配套 DLL（如有）的便携目录。 |
+| `--bundle-ffmpeg` / `--no-bundle-ffmpeg` | `-BundleFfmpeg` / `-NoBundleFfmpeg` | 强制内置媒体工具或跳过内置。缺省时自动检测并尝试内置。 |
+| `--refresh-models` | `-RefreshModels` | 重新下载所选模型。 |
+| `--skip-sidecar` | `-SkipSidecar` | 复用已有的本平台、同变体 Sidecar。 |
+| `--skip-tauri` | `-SkipTauri` | 仅准备模型、工具和 Sidecar，跳过安装包构建。 |
 
-在无图形会话的 macOS 构建机上运行 `CI=true pnpm tauri:build`，可以跳过 Finder 排列磁盘映像图标的步骤。Windows 在上面的 `frontend` 目录执行以下 PowerShell 命令可启动本次构建的 NSIS 安装程序。需要 MSI 时，打开同级 `msi` 目录中的安装包即可。
+默认输出目录为 `frontend/src-tauri/target/release/bundle/`。macOS 的 `macos/` 和 `dmg/` 下分别生成 `.app` 和 `.dmg`。Windows 的 `nsis/` 和 `msi/` 下生成安装程序。Windows 首次构建可能需要联网获取打包工具。若 `light.exe` 构建 MSI 失败，可检查 Windows 的 VBSCRIPT 可选功能。[Tauri Windows 安装包文档](https://v2.tauri.app/distribute/windows-installer/)
 
-```powershell
-$installer = Get-ChildItem .\src-tauri\target\release\bundle\nsis\*-setup.exe |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-Start-Process -FilePath $installer.FullName -Wait
+### FFmpeg 打包与系统检测
+
+脚本默认从 `PATH` 查找同目录的 FFmpeg 与 FFprobe。传入 `--ffmpeg-dir` 可指定便携工具目录。macOS 用 `otool -L` 检查 Mach-O 动态链接，并检查 `@rpath` 指向的位置。依赖 Homebrew 等构建机动态库的版本会被自动跳过。目标 Mac 可执行 `brew install ffmpeg`，也可在构建时通过 `--ffmpeg-dir` 提供静态构建。Windows 会将指定目录中的 `.dll` 连同 `ffmpeg.exe`、`ffprobe.exe` 一同放入应用资源 `bin/`。
+
+未内置媒体工具时，Windows 可运行 `winget install Gyan.FFmpeg`，或解压便携版本并将可执行文件与配套 DLL 放入应用数据的 `bin/`。也可直接在引导里指定两个可执行文件。
+
+### macOS ad-hoc 自签名
+
+本地脚本默认设置 `APPLE_SIGNING_IDENTITY="-"` 和 `CI=true`，使用无需 Apple Developer 证书的 ad-hoc 自签名，并跳过 DMG 的 Finder 图标排布步骤。从其他机器复制或下载后，若 Gatekeeper 提示「无法验证开发者」或「已损坏」，确认安装包来源可信，将应用拖入「应用程序」后执行：
+
+```sh
+xattr -cr /Applications/bililive-singing-clipper.app
 ```
 
 ### 检查 NVIDIA 编码
@@ -160,7 +156,10 @@ ffmpeg -hide_banner -loglevel error -f lavfi -i color=size=256x256:rate=1 -frame
 
 | 项目 | 操作和通过条件 |
 | --- | --- |
-| 安装与启动 | 从 Finder 或开始菜单启动，进入工作台且可读取设置。确认 FFmpeg 与 FFprobe 均可用，基础版可完成手工剪辑，AI 版能识别模型运行时。 |
+| 安装与启动 | 从 Finder 或开始菜单启动，确认应用能读取设置。Lite 版可完成手工剪辑，AI 版可检测本地 AI 运行库。 |
+| 首次启动 3 步引导 | 在全新应用数据下启动。保存两个目录，检查工具和设备，查看模型并进入工作台。退出重开后直接进入工作台，可在「系统设置」重新打开引导。 |
+| 内置模型离线识别 | 安装默认 AI 包，断开外网，用尚未识别的样本启动 AI 识别。SMAD 和 AST 应显示「已内置」，识别完成后能查看候选区间。 |
+| 国内镜像与工具路径热生效 | 用未内置模型的 AI 包切换国内镜像并下载，确认进度与缓存状态。指定另一份有效的 FFmpeg 和 FFprobe，确认路径立即更新，再清空自定义路径并确认恢复自动检测。 |
 | 目录持久化 | 选择录制目录和切片目录并保存，退出重开，两个路径一致，能列出刚才的文件。尝试选取相同或互相嵌套的目录，应有校验提示。 |
 | 播放和波形 | 分别打开 MP4、FLV 项目，播放并拖到靠后位置，核对画面、声音和时间点。为有音轨的文件生成波形，退出重开后仍有波形。在支持查看网络请求的开发版中，带 Range 的媒体请求应返回 206 及 Content-Range。 |
 | 识别及缓存 | 在 AI 版运行识别，检查所用设备、原始识别记录和候选区间。此时切片目录无新文件，导出任务数不变。调整并保存一个区间后重开项目，区间和识别版本保持。主动重新识别并确认后才出现新版本。 |

@@ -10,6 +10,7 @@ export interface BackendConfigInfo {
   launch_mode: string | null;
   ffmpeg_path: string | null;
   ffprobe_path: string | null;
+  bundled_models_dir?: string | null;
 }
 
 export function isTauriRuntime(): boolean {
@@ -63,6 +64,15 @@ export function getDesktopAuthHeaders(initial?: HeadersInit, config = backend): 
 export async function pickLocalDirectory(title?: string, defaultPath?: string): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   return invoke("pick_directory", { title, defaultPath: defaultPath || null });
+}
+
+export async function pickLocalFile(title?: string, defaultPath?: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke("pick_file", { title, defaultPath: defaultPath || null });
+}
+
+export async function openAppBinDir(): Promise<string | null> {
+  return isTauriRuntime() ? invoke("open_app_bin_dir") : null;
 }
 
 export async function openPathInOs(path: string): Promise<void> {

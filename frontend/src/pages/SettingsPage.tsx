@@ -3,7 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, CheckCircle2, ExternalLink, FlaskConical, Folder, FolderOpen, RotateCcw, Save, ShieldAlert } from "lucide-react";
 import { api, ApiError } from "@/api/client";
 import type { SettingsData, TestRecordingPatternResponse } from "@/api/types";
+import { DesktopMediaTools, DesktopModels } from "@/components/DesktopEnvironment";
+import { DesktopOnboardingWizard } from "@/components/DesktopOnboardingWizard";
 import { isTauriRuntime, openPathInOs, pickLocalDirectory } from "@/lib/desktop";
+import { useDesktopModels } from "@/lib/desktopModels";
 import { RECORDING_PATTERN_PRESETS } from "@/lib/recordingGroup";
 
 function formatSecHint(sec?: number): string {
@@ -28,32 +31,30 @@ export function SettingsPage() {
     queryFn: api.systemStatus,
   });
 
-  const [form, setForm] = useState<Partial<SettingsData>>({});
+  const [draft, setForm] = useState<Partial<SettingsData>>({});
+  const [wizardStart, setWizardStart] = useState<SettingsData | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [pickerKind, setPickerKind] = useState<"recording" | "export" | null>(null);
   const [pickerPath, setPickerPath] = useState<string | undefined>(undefined);
   const [samplePath, setSamplePath] = useState(RECORDING_PATTERN_PRESETS[0].samplePath);
   const [patternTestResult, setPatternTestResult] = useState<TestRecordingPatternResponse | null>(null);
 
+  const form: Partial<SettingsData> = settings ? {
+    ...settings,
+    recording_dir: settings.recording_dir ?? "",
+    export_dir: settings.export_dir ?? "",
+    recording_filename_pattern:
+      settings.recording_filename_pattern ?? RECORDING_PATTERN_PRESETS[0].filenamePattern,
+    recording_dir_pattern:
+      settings.recording_dir_pattern ?? RECORDING_PATTERN_PRESETS[0].dirPattern,
+    ...draft,
+  } : draft;
+
   useEffect(() => {
-    if (settings) {
-      setForm({
-        recording_dir: settings.recording_dir ?? "",
-        export_dir: settings.export_dir ?? "",
-        export_subfolder_mode: settings.export_subfolder_mode,
-        export_naming_template: settings.export_naming_template,
-        export_conflict_policy: settings.export_conflict_policy,
-        ai_model_profile: settings.ai_model_profile,
-        ai_device_preference: settings.ai_device_preference,
-        auto_clip_min_duration_sec: settings.auto_clip_min_duration_sec ?? 120,
-        auto_clip_max_duration_sec: settings.auto_clip_max_duration_sec ?? 300,
-        recording_filename_pattern:
-          settings.recording_filename_pattern ?? RECORDING_PATTERN_PRESETS[0].filenamePattern,
-        recording_dir_pattern:
-          settings.recording_dir_pattern ?? RECORDING_PATTERN_PRESETS[0].dirPattern,
-      });
-    }
-  }, [settings]);
+    if (!desktop) setForm({});
+  }, [desktop, settings]);
+
+  const modelState = useDesktopModels(desktop && !wizardStart && Boolean(settings));
 
   const { data: pickerData } = useQuery({
     queryKey: ["settings", "browse-roots", pickerKind, pickerPath],
@@ -107,6 +108,7 @@ export function SettingsPage() {
   });
 
   const saveMutation = useMutation({
+    scope: { id: "settings" },
     mutationFn: () => {
       const payload: Partial<SettingsData> = {
         export_subfolder_mode: form.export_subfolder_mode,
@@ -126,14 +128,27 @@ export function SettingsPage() {
         if (!desktop || form.export_dir !== (settings.export_dir ?? "")) {
           payload.export_dir = form.export_dir;
         }
+        if (desktop) {
+          payload.hf_endpoint = form.hf_endpoint?.trim();
+          payload.ffmpeg_path = form.ffmpeg_path?.trim();
+          // 只改 FFmpeg 时，让后端发现同目录的 FFprobe。
+          if (draft.ffmpeg_path === undefined || draft.ffprobe_path !== undefined) {
+            payload.ffprobe_path = form.ffprobe_path?.trim();
+          }
+        }
       }
       return api.updateSettings(payload);
     },
     onSuccess: (updated) => {
       queryClient.setQueryData(["settings"], updated);
+      setForm({});
       queryClient.invalidateQueries({ queryKey: ["files"] });
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard", "summary"] });
+      if (desktop) {
+        queryClient.invalidateQueries({ queryKey: ["system", "status"] });
+        queryClient.invalidateQueries({ queryKey: ["system", "models"] });
+      }
       setMessage({ ok: true, text: "系统设置已保存并生效。" });
     },
     onError: (err) => {
@@ -177,6 +192,16 @@ export function SettingsPage() {
               : "录制目录（只读源）与切片目录（输出目标）仅限管理员在允许根目录内配置。"}
           </p>
         </div>
+        {desktop && settings.can_manage_paths && (
+          <button
+            type="button"
+            onClick={() => setWizardStart(settings)}
+            disabled={saveMutation.isPending}
+            className="inline-flex h-9 items-center gap-2 rounded-md border border-[var(--control)] px-3 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--raised)] disabled:opacity-50"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> 重新打开环境引导
+          </button>
+        )}
       </div>
 
       {!settings.can_manage_paths && (
@@ -361,12 +386,20 @@ export function SettingsPage() {
                     {desktop && sys ? (sys.ai_runtime_available ? "已就绪" : "未安装") : sys?.active_compute_device ?? "—"}
                   </span>
                 </div>
-                <div className="py-2 flex items-center justify-between gap-2">
-                  <span className="text-[var(--muted)]">FFmpeg</span>
-                  <span className={sys?.ffmpeg_available ? "text-[var(--positive)]" : "text-[var(--faint)]"}>
-                    {sys?.ffmpeg_available ? "已就绪" : "未知"}
-                  </span>
-                </div>
+                {desktop && (
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-[var(--muted)]">计算设备</span>
+                    <span className="font-medium uppercase">{sys?.active_compute_device ?? "—"}</span>
+                  </div>
+                )}
+                {!desktop && (
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-[var(--muted)]">FFmpeg</span>
+                    <span className={sys?.ffmpeg_available ? "text-[var(--positive)]" : "text-[var(--faint)]"}>
+                      {sys?.ffmpeg_available ? "已就绪" : "未知"}
+                    </span>
+                  </div>
+                )}
                 {!desktop && (
                   <div className="py-2 flex items-center justify-between gap-2">
                     <span className="text-[var(--muted)]">允许录制根</span>
@@ -377,13 +410,40 @@ export function SettingsPage() {
                 )}
               </div>
             </div>
-            {sys?.ffmpeg_version && (
+            {!desktop && sys?.ffmpeg_version && (
               <div className="rounded border border-[var(--rule)] bg-[var(--ground)] px-2.5 py-2 text-xs text-[var(--faint)] truncate">
                 {sys.ffmpeg_version}
               </div>
             )}
           </section>
         </div>
+
+        {desktop && (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <section className="min-w-0 space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+              <h2 className="text-sm font-medium">FFmpeg 与 FFprobe</h2>
+              <DesktopMediaTools
+                paths={{ ffmpeg_path: form.ffmpeg_path ?? "", ffprobe_path: form.ffprobe_path ?? "" }}
+                onChange={(field, path) => setForm((current) => ({ ...current, [field]: path }))}
+                disabled={!settings.can_manage_paths || saveMutation.isPending}
+              />
+            </section>
+            <section className="min-w-0 space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+              <h2 className="text-sm font-medium">AI 模型与镜像</h2>
+              <DesktopModels
+                modelState={modelState}
+                mirror={form.hf_endpoint ?? ""}
+                onMirrorChange={(value) => setForm((current) => ({ ...current, hf_endpoint: value }))}
+                onMirrorSaved={() => setForm((current) => {
+                  const next = { ...current };
+                  delete next.hf_endpoint;
+                  return next;
+                })}
+                disabled={!settings.can_manage_paths || saveMutation.isPending}
+              />
+            </section>
+          </div>
+        )}
 
         <section className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-[13px]">
           <div>
@@ -673,6 +733,26 @@ export function SettingsPage() {
           </button>
         )}
       </form>
+      {desktop && wizardStart && (
+        <DesktopOnboardingWizard
+          mode="reopen"
+          settings={settings}
+          onClose={() => {
+            const updated = queryClient.getQueryData<SettingsData>(["settings"]);
+            if (updated) {
+              setForm((current) => {
+                const next = { ...current };
+                for (const field of ["recording_dir", "export_dir", "ffmpeg_path", "ffprobe_path", "hf_endpoint"] as const) {
+                  if (updated[field] !== wizardStart[field]) delete next[field];
+                }
+                return next;
+              });
+            }
+            setWizardStart(null);
+          }}
+          onCompleted={(updated) => queryClient.setQueryData(["settings"], updated)}
+        />
+      )}
     </div>
   );
 }

@@ -26,6 +26,10 @@ data/
 # PyInstaller 生成的当前平台桌面二进制
 frontend/src-tauri/resources/sidecar/*
 !frontend/src-tauri/resources/sidecar/.gitkeep
+frontend/src-tauri/resources/models/*
+!frontend/src-tauri/resources/models/.gitkeep
+frontend/src-tauri/resources/bin/*
+!frontend/src-tauri/resources/bin/.gitkeep
 backend/build/
 backend/dist/
 

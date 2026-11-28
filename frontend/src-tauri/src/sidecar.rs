@@ -29,6 +29,7 @@ pub struct BackendConfigInfo {
     pub launch_mode: Option<String>,
     pub ffmpeg_path: Option<PathBuf>,
     pub ffprobe_path: Option<PathBuf>,
+    pub bundled_models_dir: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -111,12 +112,37 @@ fn env_binary(key: &str) -> Option<PathBuf> {
     executable(value)
 }
 
+fn bundled_models_dir(resources: &Path) -> Option<PathBuf> {
+    let candidates = [
+        resources.join("models"),
+        resources.join("resources/models"),
+        #[cfg(debug_assertions)]
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/models"),
+    ];
+    let mut first_existing = None;
+    for dir in candidates.into_iter().filter(|dir| dir.is_dir()) {
+        if let Ok(mut entries) = dir.read_dir() {
+            if entries.any(|entry| entry.is_ok_and(|entry| entry.path().is_dir())) {
+                return Some(dir);
+            }
+        }
+        first_existing.get_or_insert(dir);
+    }
+    first_existing
+}
+
 fn media_tool(key: &str, name: &str, resources: &Path, data: &Path) -> Option<PathBuf> {
     if let Some(path) = env_binary(key) {
         return Some(path);
     }
     let name = format!("{name}{}", env::consts::EXE_SUFFIX);
-    let mut dirs = vec![resources.join("bin"), data.join("bin")];
+    let mut dirs = vec![
+        resources.join("bin"),
+        resources.join("resources/bin"),
+        #[cfg(debug_assertions)]
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/bin"),
+        data.join("bin"),
+    ];
     dirs.extend(path_dirs());
     #[cfg(target_os = "macos")]
     dirs.extend(["/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
@@ -229,6 +255,7 @@ impl SidecarManager {
                 launch_mode: None,
                 ffmpeg_path: None,
                 ffprobe_path: None,
+                bundled_models_dir: None,
             })),
             logs: Arc::default(),
             monitor: None,
@@ -257,6 +284,7 @@ impl SidecarManager {
         config.ffmpeg_path = media_tool("FFMPEG_PATH", "ffmpeg", &self.resources, &config.data_dir);
         config.ffprobe_path =
             media_tool("FFPROBE_PATH", "ffprobe", &self.resources, &config.data_dir);
+        config.bundled_models_dir = bundled_models_dir(&self.resources);
         let spawned = (|| -> io::Result<ProcessTree> {
             fs::create_dir_all(&config.data_dir)?;
             let port = available_port()?;
@@ -278,6 +306,11 @@ impl SidecarManager {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
+            if let Some(dir) = &config.bundled_models_dir {
+                cmd.env("BUNDLED_MODELS_DIR", dir)
+                    .arg("--bundled-models-dir")
+                    .arg(dir);
+            }
             let mut dirs = Vec::new();
             for (key, arg, path) in [
                 ("FFMPEG_PATH", "--ffmpeg-path", &config.ffmpeg_path),
@@ -592,6 +625,20 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_models_prefer_populated_resources_over_empty_placeholders() {
+        let root = env::temp_dir().join(format!("bsc-models-{}", OsRng.next_u64()));
+        let primary = root.join("models");
+        let fallback = root.join("resources/models");
+        fs::create_dir_all(&primary).unwrap();
+        fs::write(primary.join(".gitkeep"), []).unwrap();
+        fs::create_dir_all(fallback.join("model")).unwrap();
+        assert_eq!(bundled_models_dir(&root), Some(fallback));
+        fs::create_dir_all(primary.join("model")).unwrap();
+        assert_eq!(bundled_models_dir(&root), Some(primary));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn ephemeral_port_can_be_bound_on_loopback() {

@@ -12,6 +12,7 @@ import type {
   ExportPreviewRequest,
   ExportPreviewResponse,
   FileBrowserResponse,
+  ModelsStatusResponse,
   ProjectDetail,
   ProjectListResponse,
   ProjectSegmentsResponse,
@@ -87,6 +88,18 @@ export const api = {
   },
   systemStatus() {
     return request<SystemStatus>("/api/system/status");
+  },
+  getModelsStatus() {
+    return request<ModelsStatusResponse>("/api/system/models");
+  },
+  downloadModels(payload: { model_keys?: string[]; hf_endpoint?: string } = {}) {
+    return request<ModelsStatusResponse>("/api/system/models/download", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  cancelModelDownload() {
+    return request<ModelsStatusResponse>("/api/system/models/cancel", { method: "POST" });
   },
   dashboardSummary() {
     return request<DashboardSummary>("/api/dashboard/summary");
