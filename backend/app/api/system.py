@@ -8,7 +8,7 @@ from app.config import Settings, get_settings
 from app.db.models import User
 from app.db.session import get_db
 from app.schemas import SystemStatusOut
-from app.services.media_probe import detect_compute_capabilities
+from app.services.media_probe import detect_compute_capabilities, read_ai_worker_telemetry
 from app.services.recovery import recover_interrupted_tasks
 
 router = APIRouter(prefix="/api", tags=["system"])
@@ -40,6 +40,19 @@ def system_status(
         redis_ok = False
 
     caps = detect_compute_capabilities()
+    gpu_available = bool(caps["gpu_available"])
+    gpus = list(caps["gpus"])
+    active_compute_device = str(caps["active_compute_device"])
+
+    if redis_ok and not gpu_available:
+        worker_caps = read_ai_worker_telemetry(settings.redis_url)
+        if worker_caps is not None:
+            gpu_available = bool(worker_caps.get("gpu_available", False))
+            gpus = list(worker_caps.get("gpus") or [])
+            active_compute_device = str(
+                worker_caps.get("active_compute_device") or ("cuda" if gpu_available else "cpu")
+            )
+
     return SystemStatusOut(
         app_name=settings.app_name,
         db_ok=db_ok,
@@ -47,9 +60,9 @@ def system_status(
         ffmpeg_available=caps["ffmpeg_available"],
         ffprobe_available=caps["ffprobe_available"],
         ffmpeg_version=caps["ffmpeg_version"],
-        gpu_available=caps["gpu_available"],
-        gpus=caps["gpus"],
-        active_compute_device=caps["active_compute_device"],
+        gpu_available=gpu_available,
+        gpus=gpus,
+        active_compute_device=active_compute_device,
     )
 
 

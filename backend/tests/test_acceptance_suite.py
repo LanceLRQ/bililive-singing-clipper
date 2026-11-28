@@ -174,3 +174,54 @@ def test_comprehensive_path_traversal_and_symlink_regression(admin_client, sandb
         ).status_code
         == 403
     )
+
+
+def test_system_status_overlays_ai_worker_gpu_telemetry(admin_client, monkeypatch):
+    import redis
+
+    from app.api import system as system_api
+
+    class _FakeRedis:
+        def ping(self) -> bool:
+            return True
+
+    monkeypatch.setattr(redis.Redis, "from_url", staticmethod(lambda *_a, **_kw: _FakeRedis()))
+    monkeypatch.setattr(
+        system_api,
+        "detect_compute_capabilities",
+        lambda: {
+            "ffmpeg_available": True,
+            "ffprobe_available": True,
+            "ffmpeg_version": "ffmpeg version 7.0",
+            "gpu_available": False,
+            "gpus": [],
+            "active_compute_device": "cpu",
+        },
+    )
+    monkeypatch.setattr(
+        system_api,
+        "read_ai_worker_telemetry",
+        lambda _redis_url: {
+            "gpu_available": True,
+            "gpus": [
+                {
+                    "index": 0,
+                    "name": "NVIDIA GeForce RTX 2060 SUPER",
+                    "memory_total_mb": 8192,
+                    "memory_used_mb": 4200,
+                    "memory_free_mb": 3992,
+                    "utilization_pct": 12,
+                }
+            ],
+            "active_compute_device": "cuda",
+        },
+    )
+
+    resp = admin_client.get("/api/system/status")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["redis_ok"] is True
+    assert data["gpu_available"] is True
+    assert data["active_compute_device"] == "cuda"
+    assert len(data["gpus"]) == 1
+    assert data["gpus"][0]["name"] == "NVIDIA GeForce RTX 2060 SUPER"

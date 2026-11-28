@@ -26,7 +26,7 @@ from app.schemas import (
     DetectionSegmentOut,
 )
 from app.security.path_guard import resolve_subpath
-from app.services.media_probe import compute_sampled_hash
+from app.services.media_probe import compute_sampled_hash, publish_ai_worker_telemetry
 from app.services.settings_service import get_app_settings, get_validated_recording_dir
 
 CANDIDATE_LABELS = {
@@ -205,6 +205,7 @@ def execute_analysis_run(
         return run.status == "cancelled"
 
     try:
+        publish_ai_worker_telemetry(settings.redis_url)
         kwargs: dict = {
             "duration_ms": sf.duration_ms,
             "model_profile": run.model_profile,
@@ -220,7 +221,10 @@ def execute_analysis_run(
         if pcm_extractor is not None:
             kwargs["pcm_extractor"] = pcm_extractor
 
-        result = run_chunked_analysis(resolved_path, **kwargs)
+        try:
+            result = run_chunked_analysis(resolved_path, **kwargs)
+        finally:
+            publish_ai_worker_telemetry(settings.redis_url)
     except AnalysisCancelledError:
         run.status = "cancelled"
         run.finished_at = datetime.now(UTC)

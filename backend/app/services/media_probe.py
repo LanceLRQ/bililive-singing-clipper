@@ -3,8 +3,10 @@ import json
 import shutil
 import subprocess
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
+AI_TELEMETRY_REDIS_KEY = "bsc:ai_worker_telemetry"
 SAMPLE_CHUNK_BYTES = 256 * 1024
 SAMPLE_SEGMENTS = 8
 SAMPLED_HASH_THRESHOLD = SAMPLE_CHUNK_BYTES * SAMPLE_SEGMENTS
@@ -169,3 +171,41 @@ def detect_compute_capabilities() -> dict:
         "gpus": gpus,
         "active_compute_device": "cuda" if gpu_available else "cpu",
     }
+
+
+def publish_ai_worker_telemetry(redis_url: str, ttl_seconds: int = 45) -> dict | None:
+    """Publish AI worker GPU and compute capabilities to Redis for API status aggregation."""
+    import redis
+
+    caps = detect_compute_capabilities()
+    payload = {
+        "gpu_available": caps["gpu_available"],
+        "gpus": caps["gpus"],
+        "active_compute_device": caps["active_compute_device"],
+        "updated_at": datetime.now(UTC).isoformat(),
+    }
+    try:
+        client = redis.Redis.from_url(redis_url, socket_connect_timeout=1.0)
+        client.set(AI_TELEMETRY_REDIS_KEY, json.dumps(payload), ex=ttl_seconds)
+        return payload
+    except Exception:
+        return None
+
+
+def read_ai_worker_telemetry(redis_url: str) -> dict | None:
+    """Read cached AI worker GPU telemetry from Redis, returning None when unavailable."""
+    import redis
+
+    try:
+        client = redis.Redis.from_url(redis_url, socket_connect_timeout=1.0)
+        raw = client.get(AI_TELEMETRY_REDIS_KEY)
+        if not raw:
+            return None
+        data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else str(raw))
+        if not isinstance(data, dict):
+            return None
+        if "gpu_available" not in data or "gpus" not in data:
+            return None
+        return data
+    except Exception:
+        return None
