@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 from app.ai.pipeline import resolve_device
@@ -213,7 +214,8 @@ def test_build_dense_singing_clusters_merges_interludes_splits_speech_and_filter
     assert custom[0].end_ms == 115_000
 
 
-def test_resolve_device_falls_back_to_cpu_gracefully():
+def test_resolve_device_falls_back_to_cpu_gracefully(monkeypatch):
+    monkeypatch.setitem(sys.modules, "torch", None)
     assert resolve_device("cpu") == "cpu"
     assert resolve_device("auto") in ("cuda", "cpu")
 

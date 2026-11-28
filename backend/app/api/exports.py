@@ -58,7 +58,7 @@ def get_export_jobs(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> list[ExportJobDetailOut]:
-    return list_export_jobs(db, project_id=project_id, redis_url=settings.redis_url)
+    return list_export_jobs(db, project_id=project_id, redis_url=settings.effective_redis_url)
 
 
 @router.get("/exports/jobs/{job_id}", response_model=ExportJobDetailOut)
@@ -68,7 +68,7 @@ def read_export_job(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> ExportJobDetailOut:
-    return get_export_job_detail(db, job_id, redis_url=settings.redis_url)
+    return get_export_job_detail(db, job_id, redis_url=settings.effective_redis_url)
 
 
 @router.post("/exports/jobs/{job_id}/retry", response_model=ExportJobDetailOut)
@@ -88,4 +88,4 @@ def cancel_job(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> ExportJobDetailOut:
-    return cancel_export_job(db, job_id, redis_url=settings.redis_url)
+    return cancel_export_job(db, job_id, redis_url=settings.effective_redis_url)

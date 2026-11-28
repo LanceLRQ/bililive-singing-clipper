@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from types import EllipsisType
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -40,8 +41,11 @@ from app.services.ffmpeg_exporter import (
     execute_ffmpeg_clip,
     sanitize_filename,
 )
+from app.services.local_runner import get_local_runner, is_shutting_down
 from app.services.settings_service import (
     get_app_settings,
+    get_effective_export_roots,
+    get_effective_recording_roots,
     get_validated_export_dir,
     get_validated_recording_dir,
 )
@@ -78,12 +82,12 @@ def _determine_subfolder(
     mode: str, project_title: str, explicit_subfolder: str | None
 ) -> str:
     if explicit_subfolder and explicit_subfolder.strip():
-        clean = "/".join(
+        normalize_relative_subpath(explicit_subfolder)
+        return "/".join(
             sanitize_filename(part, "group")
             for part in explicit_subfolder.strip().replace("\\", "/").split("/")
             if part.strip()
         )
-        return normalize_relative_subpath(clean).as_posix()
 
     safe_title = sanitize_filename(project_title, "recording")
     if mode == "flat":
@@ -137,6 +141,7 @@ def build_export_preview(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
     exp_dir = get_validated_export_dir(db, settings)
+    export_roots = get_effective_export_roots(db, settings, exp_dir)
     app_cfg = get_app_settings(db, settings)
     subfolder_mode = str(app_cfg.get("export_subfolder_mode") or "timestamp_group")
     naming_tpl = str(app_cfg.get("export_naming_template") or "{index:02d}_{title}")
@@ -159,7 +164,7 @@ def build_export_preview(
         )
         rel_out = f"{subfolder}/{fname}" if subfolder else fname
         target_path, safe_rel = resolve_subpath(
-            exp_dir, rel_out, settings.export_roots, must_exist=False
+            exp_dir, rel_out, export_roots, must_exist=False
         )
         items.append(
             ExportPreviewItem(
@@ -216,8 +221,10 @@ def create_export_job(
 
     rec_dir = get_validated_recording_dir(db, settings)
     exp_dir = get_validated_export_dir(db, settings)
+    export_roots = get_effective_export_roots(db, settings, exp_dir)
     source_path, _ = resolve_subpath(
-        rec_dir, sf.relative_path, settings.recording_roots, must_exist=True, require_file=True
+        rec_dir, sf.relative_path, get_effective_recording_roots(db, settings, rec_dir),
+        must_exist=True, require_file=True,
     )
 
     job = ExportJob(
@@ -240,7 +247,7 @@ def create_export_job(
 
     for item in preview.items:
         target_path, safe_rel = resolve_subpath(
-            exp_dir, item.relative_output_path, settings.export_roots, must_exist=False
+            exp_dir, item.relative_output_path, export_roots, must_exist=False
         )
         assert_not_overwriting_source(target_path, source_path)
         db.add(
@@ -270,22 +277,31 @@ def create_export_job(
     if run_inline:
         execute_export_job(db, settings, job.id)
     else:
+        _enqueue_export_job(db, settings, job)
+
+    return get_export_job_detail(db, job.id, redis_url=settings.effective_redis_url)
+
+
+def _enqueue_export_job(db: Session, settings: Settings, job: ExportJob) -> None:
+    if settings.task_executor == "local":
+        task_id = get_local_runner().submit_export(job.id)
+        queue = "本地异步队列"
+    else:
         from app.workers.tasks import run_export_job_task
 
-        async_res = run_export_job_task.delay(job.id)
-        db.add(
-            TaskLog(
-                task_type="export",
-                celery_task_id=async_res.id,
-                project_id=project.id,
-                export_job_id=job.id,
-                level="info",
-                message=f"导出任务 #{job.id} 已入队 FFmpeg Worker",
-            )
+        task_id = run_export_job_task.delay(job.id).id
+        queue = "FFmpeg Worker"
+    db.add(
+        TaskLog(
+            task_type="export",
+            celery_task_id=task_id,
+            project_id=job.project_id,
+            export_job_id=job.id,
+            level="info",
+            message=f"导出任务 #{job.id} 已入队 {queue}",
         )
-        db.commit()
-
-    return get_export_job_detail(db, job.id)
+    )
+    db.commit()
 
 
 def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJob:
@@ -304,8 +320,10 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
 
     rec_dir = get_validated_recording_dir(db, settings)
     exp_dir = get_validated_export_dir(db, settings)
+    export_roots = get_effective_export_roots(db, settings, exp_dir)
     source_path, _ = resolve_subpath(
-        rec_dir, sf.relative_path, settings.recording_roots, must_exist=True, require_file=True
+        rec_dir, sf.relative_path, get_effective_recording_roots(db, settings, rec_dir),
+        must_exist=True, require_file=True,
     )
 
     job.status = "running"
@@ -324,7 +342,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
 
     def _is_cancelled() -> bool:
         db.refresh(job)
-        return job.status == "cancelled"
+        return job.status == "cancelled" or is_shutting_down()
 
     def _sync_job_counters() -> None:
         statuses = list(
@@ -340,7 +358,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
             continue
         if _is_cancelled():
             ef.status = "cancelled"
-            clear_file_progress(settings.redis_url, job.id, ef.id)
+            clear_file_progress(settings.effective_redis_url, job.id, ef.id)
             continue
 
         seg = db.get(EditSegment, ef.edit_segment_id) if ef.edit_segment_id else None
@@ -352,7 +370,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
             continue
 
         target_path, safe_rel = resolve_subpath(
-            exp_dir, ef.relative_output_path, settings.export_roots, must_exist=False
+            exp_dir, ef.relative_output_path, export_roots, must_exist=False
         )
         assert_not_overwriting_source(target_path, source_path)
 
@@ -368,7 +386,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
                 _, safe_rel = resolve_subpath(
                     exp_dir,
                     str(target_path.relative_to(exp_dir.resolve())),
-                    settings.export_roots,
+                    export_roots,
                     must_exist=False,
                 )
                 ef.relative_output_path = safe_rel
@@ -387,7 +405,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
             _file_id: int = ef.id,
         ) -> None:
             set_file_progress(
-                settings.redis_url,
+                settings.effective_redis_url,
                 _job_id,
                 _file_id,
                 progress=progress,
@@ -431,7 +449,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
                 )
             )
         finally:
-            clear_file_progress(settings.redis_url, job.id, ef.id)
+            clear_file_progress(settings.effective_redis_url, job.id, ef.id)
         _sync_job_counters()
         db.commit()
 
@@ -473,7 +491,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
         )
     )
     db.commit()
-    clear_job_progress(settings.redis_url, job.id)
+    clear_job_progress(settings.effective_redis_url, job.id)
     db.refresh(job)
     return job
 
@@ -484,6 +502,10 @@ def retry_export_job(
     job = db.get(ExportJob, job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Export job not found")
+    if not job.confirmed_by_user:
+        raise HTTPException(status_code=400, detail="必须由用户主动确认后才能执行视频切片导出")
+    if settings.task_executor == "local" and get_local_runner().is_active("export", job_id):
+        return get_export_job_detail(db, job_id, redis_url=settings.effective_redis_url)
     files = list(
         db.scalars(select(ExportFile).where(ExportFile.export_job_id == job.id)).all()
     )
@@ -498,24 +520,22 @@ def retry_export_job(
     if project is not None:
         project.status = ProjectStatus.QUEUED_EXPORT.value
     db.commit()
-    clear_job_progress(settings.redis_url, job.id)
+    clear_job_progress(settings.effective_redis_url, job.id)
 
     if run_inline:
         execute_export_job(db, settings, job.id)
     else:
-        from app.workers.tasks import run_export_job_task
-
-        run_export_job_task.delay(job.id)
-    return get_export_job_detail(db, job.id, redis_url=settings.redis_url)
+        _enqueue_export_job(db, settings, job)
+    return get_export_job_detail(db, job.id, redis_url=settings.effective_redis_url)
 
 
 def cancel_export_job(
-    db: Session, job_id: int, *, redis_url: str | None = None
+    db: Session, job_id: int, *, redis_url: str | None | EllipsisType = ...
 ) -> ExportJobDetailOut:
     job = db.get(ExportJob, job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Export job not found")
-    effective_redis_url = redis_url if redis_url is not None else get_settings().redis_url
+    effective_redis_url = get_settings().effective_redis_url if redis_url is ... else redis_url
     if job.status in ("queued", "running"):
         job.status = "cancelled"
         for ef in db.scalars(
@@ -533,7 +553,7 @@ def cancel_export_job(
 
 
 def list_export_jobs(
-    db: Session, project_id: int | None = None, *, redis_url: str | None = None
+    db: Session, project_id: int | None = None, *, redis_url: str | None | EllipsisType = ...
 ) -> list[ExportJobDetailOut]:
     stmt = (
         select(ExportJob, Project.title)
@@ -547,7 +567,7 @@ def list_export_jobs(
 
 
 def get_export_job_detail(
-    db: Session, job_id: int, *, redis_url: str | None = None
+    db: Session, job_id: int, *, redis_url: str | None | EllipsisType = ...
 ) -> ExportJobDetailOut:
     row = db.execute(
         select(ExportJob, Project.title)
@@ -563,7 +583,7 @@ def _build_job_details(
     db: Session,
     rows: list[tuple[ExportJob, str]],
     *,
-    redis_url: str | None = None,
+    redis_url: str | None | EllipsisType = ...,
 ) -> list[ExportJobDetailOut]:
     if not rows:
         return []
@@ -592,7 +612,7 @@ def _build_job_details(
         ).all():
             seg_durations[seg_id] = max(0, end_ms - start_ms)
 
-    effective_redis_url = redis_url if redis_url is not None else get_settings().redis_url
+    effective_redis_url = get_settings().effective_redis_url if redis_url is ... else redis_url
     live_batch = get_jobs_progress_batch(effective_redis_url, job_ids)
 
     details: list[ExportJobDetailOut] = []

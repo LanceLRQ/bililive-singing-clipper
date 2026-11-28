@@ -29,7 +29,7 @@ class DirectorySettingsPayload(BaseModel):
     ai_model_profile: Literal[
         "smad_plus_ast_selective", "smad_only", "smad_plus_ast_full"
     ] | None = None
-    ai_device_preference: Literal["auto", "cuda", "cpu"] | None = None
+    ai_device_preference: Literal["auto", "cuda", "mps", "cpu"] | None = None
     auto_clip_min_duration_sec: int | None = Field(default=None, ge=30, le=3600)
     auto_clip_max_duration_sec: int | None = Field(default=None, ge=60, le=7200)
     recording_filename_pattern: str | None = Field(default=None, max_length=256)
@@ -38,6 +38,8 @@ class DirectorySettingsPayload(BaseModel):
 
 class SettingsOut(BaseModel):
     can_manage_paths: bool
+    desktop_mode: bool = False
+    allow_any_local_dirs: bool = False
     recording_dir: str | None = None
     export_dir: str | None = None
     allowed_recording_roots: list[str] = Field(default_factory=list)
@@ -284,6 +286,9 @@ class DashboardSummaryOut(BaseModel):
 
 class SystemStatusOut(BaseModel):
     app_name: str
+    desktop_mode: bool = False
+    task_executor: str = "celery"
+    ai_runtime_available: bool = False
     db_ok: bool
     redis_ok: bool
     ffmpeg_available: bool
@@ -307,7 +312,7 @@ class StartAnalysisRequest(BaseModel):
     model_profile: Literal[
         "smad_plus_ast_selective", "smad_only", "smad_plus_ast_full"
     ] | None = None
-    device_preference: Literal["auto", "cuda", "cpu"] | None = None
+    device_preference: Literal["auto", "cuda", "mps", "cpu"] | None = None
 
 
 class BatchAnalyzeRequest(BaseModel):

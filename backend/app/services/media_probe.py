@@ -1,10 +1,13 @@
 import hashlib
 import json
+import os
 import shutil
-import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+
+from app.config import Settings, get_settings
+from app.services.subprocess_registry import run_media_probe
 
 AI_TELEMETRY_REDIS_KEY = "bsc:ai_worker_telemetry"
 SAMPLE_CHUNK_BYTES = 256 * 1024
@@ -52,13 +55,44 @@ def compute_sampled_hash(file_path: Path) -> tuple[str, str]:
     return hasher.hexdigest(), "sha256-sampled-8x256k"
 
 
+def _resolve_media_binary(name: str, configured: str) -> str | None:
+    for override in (configured, os.environ.get(f"{name.upper()}_PATH")):
+        if override and os.path.isfile(override) and os.access(override, os.X_OK):
+            return override
+    found = shutil.which(name)
+    if found:
+        return found
+    if os.name == "nt":
+        filename = f"{name}.exe"
+        directories = [
+            Path(os.environ.get("SystemDrive", "C:") + "/ffmpeg/bin"),
+            Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "ffmpeg" / "bin",
+        ]
+    else:
+        filename = name
+        directories = [Path(p) for p in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")]
+    for directory in directories:
+        candidate = directory / filename
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def resolve_ffmpeg_bin(settings: Settings | None = None) -> str | None:
+    return _resolve_media_binary("ffmpeg", (settings or get_settings()).ffmpeg_path)
+
+
+def resolve_ffprobe_bin(settings: Settings | None = None) -> str | None:
+    return _resolve_media_binary("ffprobe", (settings or get_settings()).ffprobe_path)
+
+
 def probe_video_metadata(file_path: Path) -> ProbeMetadata:
     """Inspect video/audio streams via ffprobe using an argument list (no shell)."""
-    ffprobe_bin = shutil.which("ffprobe")
+    ffprobe_bin = resolve_ffprobe_bin()
     if not ffprobe_bin:
         raise RuntimeError("ffprobe binary not found in PATH")
 
-    proc = subprocess.run(
+    proc = run_media_probe(
         [
             ffprobe_bin,
             "-v",
@@ -69,9 +103,6 @@ def probe_video_metadata(file_path: Path) -> ProbeMetadata:
             "-show_streams",
             str(file_path),
         ],
-        capture_output=True,
-        text=True,
-        check=False,
         timeout=30,
     )
     if proc.returncode != 0:
@@ -123,28 +154,23 @@ def probe_video_metadata(file_path: Path) -> ProbeMetadata:
 
 def detect_compute_capabilities() -> dict:
     """Detect ffmpeg/ffprobe and NVIDIA GPU availability without crashing if absent."""
-    ffmpeg_bin = shutil.which("ffmpeg")
-    ffprobe_bin = shutil.which("ffprobe")
+    ffmpeg_bin = resolve_ffmpeg_bin()
+    ffprobe_bin = resolve_ffprobe_bin()
     ffmpeg_version: str | None = None
     if ffmpeg_bin:
-        ver_proc = subprocess.run(
-            [ffmpeg_bin, "-version"], capture_output=True, text=True, check=False, timeout=5
-        )
+        ver_proc = run_media_probe([ffmpeg_bin, "-version"], timeout=5)
         if ver_proc.returncode == 0 and ver_proc.stdout:
             ffmpeg_version = ver_proc.stdout.splitlines()[0].strip()
 
     gpus: list[dict] = []
     nvidia_smi = shutil.which("nvidia-smi")
     if nvidia_smi:
-        gpu_proc = subprocess.run(
+        gpu_proc = run_media_probe(
             [
                 nvidia_smi,
                 "--query-gpu=index,name,memory.total,memory.used,memory.free,utilization.gpu",
                 "--format=csv,noheader,nounits",
             ],
-            capture_output=True,
-            text=True,
-            check=False,
             timeout=5,
         )
         if gpu_proc.returncode == 0:
@@ -162,6 +188,12 @@ def detect_compute_capabilities() -> dict:
                         }
                     )
 
+    try:
+        import torch
+    except (ImportError, OSError):
+        torch = None
+    mps = getattr(getattr(torch, "backends", None), "mps", None)
+    mps_available = bool(mps and mps.is_available())
     gpu_available = len(gpus) > 0
     return {
         "ffmpeg_available": ffmpeg_bin is not None,
@@ -169,12 +201,16 @@ def detect_compute_capabilities() -> dict:
         "ffmpeg_version": ffmpeg_version,
         "gpu_available": gpu_available,
         "gpus": gpus,
-        "active_compute_device": "cuda" if gpu_available else "cpu",
+        "active_compute_device": "cuda" if gpu_available else "mps" if mps_available else "cpu",
+        "ai_runtime_available": torch is not None,
+        "mps_available": mps_available,
     }
 
 
-def publish_ai_worker_telemetry(redis_url: str, ttl_seconds: int = 45) -> dict | None:
+def publish_ai_worker_telemetry(redis_url: str | None, ttl_seconds: int = 45) -> dict | None:
     """Publish AI worker GPU and compute capabilities to Redis for API status aggregation."""
+    if not redis_url:
+        return None
     import redis
 
     caps = detect_compute_capabilities()
@@ -182,6 +218,7 @@ def publish_ai_worker_telemetry(redis_url: str, ttl_seconds: int = 45) -> dict |
         "gpu_available": caps["gpu_available"],
         "gpus": caps["gpus"],
         "active_compute_device": caps["active_compute_device"],
+        "ai_runtime_available": caps["ai_runtime_available"],
         "updated_at": datetime.now(UTC).isoformat(),
     }
     try:
@@ -192,8 +229,10 @@ def publish_ai_worker_telemetry(redis_url: str, ttl_seconds: int = 45) -> dict |
         return None
 
 
-def read_ai_worker_telemetry(redis_url: str) -> dict | None:
+def read_ai_worker_telemetry(redis_url: str | None) -> dict | None:
     """Read cached AI worker GPU telemetry from Redis, returning None when unavailable."""
+    if not redis_url:
+        return None
     import redis
 
     try:

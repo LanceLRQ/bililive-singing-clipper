@@ -80,12 +80,14 @@ def _recover_on_worker_ready(sender=None, **_kwargs) -> None:
     from app.services.recovery import recover_interrupted_tasks
 
     cfg = get_settings()
+    if cfg.effective_redis_url is None:
+        return
     if _is_ai_worker(sender):
-        publish_ai_worker_telemetry(cfg.redis_url, ttl_seconds=45)
-        _start_ai_telemetry_heartbeat(cfg.redis_url)
+        publish_ai_worker_telemetry(cfg.effective_redis_url, ttl_seconds=45)
+        _start_ai_telemetry_heartbeat(cfg.effective_redis_url)
 
     try:
-        client = redis.Redis.from_url(cfg.redis_url, socket_connect_timeout=2.0)
+        client = redis.Redis.from_url(cfg.effective_redis_url, socket_connect_timeout=2.0)
         acquired = client.set("bsc:startup_recovery_lock", "1", nx=True, ex=30)
         if not acquired:
             return
@@ -94,6 +96,6 @@ def _recover_on_worker_ready(sender=None, **_kwargs) -> None:
 
     session = get_session_factory()()
     try:
-        recover_interrupted_tasks(session, cfg, dispatch=True)
+        recover_interrupted_tasks(session, cfg, dispatch=True, include_exports=False)
     finally:
         session.close()

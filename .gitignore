@@ -22,3 +22,14 @@ node_modules/
 frontend/dist/
 data/
 .DS_Store
+
+# PyInstaller 生成的当前平台桌面二进制
+frontend/src-tauri/resources/sidecar/*
+!frontend/src-tauri/resources/sidecar/.gitkeep
+backend/build/
+backend/dist/
+
+# Tauri 编译产物和平台生成文件
+frontend/src-tauri/target/
+frontend/src-tauri/gen/
+frontend/src-tauri/binaries/

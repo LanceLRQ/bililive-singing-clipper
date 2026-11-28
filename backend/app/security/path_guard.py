@@ -1,5 +1,5 @@
 import os
-import secrets
+import tempfile
 from pathlib import Path, PurePosixPath
 
 SUPPORTED_VIDEO_EXTENSIONS = frozenset(
@@ -32,21 +32,6 @@ def _is_under_any(candidate: Path, roots: list[Path]) -> bool:
     return any(candidate == root or candidate.is_relative_to(root) for root in roots)
 
 
-def _resolve_pending_path(candidate: Path) -> Path:
-    """Resolve the deepest existing ancestor to defeat symlinks on not-yet-created targets."""
-    missing_parts: list[str] = []
-    cursor = candidate
-    while not cursor.exists():
-        if cursor.parent == cursor:
-            break
-        missing_parts.append(cursor.name)
-        cursor = cursor.parent
-    base = cursor.resolve(strict=True)
-    for part in reversed(missing_parts):
-        base = base / part
-    return base
-
-
 def resolve_within_roots(
     candidate_path: str | Path,
     allowed_roots: list[Path],
@@ -66,16 +51,12 @@ def resolve_within_roots(
         raise PathSecurityError("No valid allowed root directories are mounted", status_code=500)
 
     candidate = Path(raw_str)
-    if must_exist:
-        try:
-            resolved = candidate.resolve(strict=True)
-        except OSError as exc:
-            raise PathSecurityError("Target path does not exist", status_code=404) from exc
-    else:
-        for part in candidate.parts:
-            if part == "..":
-                raise PathSecurityError("Parent traversal is not permitted", status_code=403)
-        resolved = _resolve_pending_path(candidate)
+    if ".." in candidate.parts:
+        raise PathSecurityError("Parent traversal is not permitted", status_code=403)
+    try:
+        resolved = candidate.resolve(strict=must_exist)
+    except (OSError, RuntimeError) as exc:
+        raise PathSecurityError("Target path does not exist", status_code=404) from exc
 
     if not _is_under_any(resolved, roots):
         raise PathSecurityError("Path is outside allowed root boundaries", status_code=403)
@@ -99,6 +80,8 @@ def normalize_relative_subpath(relative_subpath: str) -> PurePosixPath:
 
     posix = PurePosixPath(cleaned)
     for part in posix.parts:
+        if os.path.splitdrive(part)[0]:
+            raise PathSecurityError("Drive-qualified paths are not permitted", status_code=403)
         if part in ("..", ""):
             raise PathSecurityError("Path traversal segments are not permitted", status_code=403)
     return posix
@@ -142,41 +125,63 @@ def resolve_subpath(
     return resolved, posix_rel.as_posix()
 
 
-def validate_recording_dir(path_str: str, allowed_roots: list[Path]) -> Path:
+def effective_roots(
+    base_dir: Path, configured_roots: list[Path], *, allow_any_root: bool = False
+) -> list[Path]:
+    return [base_dir.resolve(strict=True)] if allow_any_root else configured_roots
+
+
+def _resolve_selected_dir(path_str: str, allowed_roots: list[Path], allow_any_root: bool) -> Path:
+    if not allow_any_root:
+        return resolve_within_roots(path_str, allowed_roots, require_dir=True)
+    raw = path_str.strip()
+    _ensure_no_null_bytes(raw)
+    path = Path(raw)
+    if not path.is_absolute():
+        raise PathSecurityError("Expected an absolute directory path", status_code=400)
+    if ".." in path.parts:
+        raise PathSecurityError("Parent traversal is not permitted", status_code=403)
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise PathSecurityError("Target path does not exist", status_code=404) from exc
+    if not resolved.is_dir():
+        raise PathSecurityError("Target path is not a directory", status_code=400)
+    return resolved
+
+
+def validate_recording_dir(
+    path_str: str, allowed_roots: list[Path], *, allow_any_root: bool = False
+) -> Path:
     """Validate Directory A: exists, directory, inside allowed roots, and readable."""
-    resolved = resolve_within_roots(
-        path_str, allowed_roots, must_exist=True, require_dir=True
-    )
+    resolved = _resolve_selected_dir(path_str, allowed_roots, allow_any_root)
     if not os.access(resolved, os.R_OK | os.X_OK):
         raise PathSecurityError("Recording directory is not readable", status_code=403)
     return resolved
+
+
+def assert_separate_dirs(recording_dir: Path, export_dir: Path) -> None:
+    if recording_dir.is_relative_to(export_dir) or export_dir.is_relative_to(recording_dir):
+        raise PathSecurityError("Export directory cannot overlap with recording directory", 400)
 
 
 def validate_export_dir(
     path_str: str,
     allowed_roots: list[Path],
     recording_dir: Path | None = None,
+    *,
+    allow_any_root: bool = False,
 ) -> Path:
     """Validate Directory B: inside allowed roots, distinct from Directory A, and writable."""
-    resolved = resolve_within_roots(
-        path_str, allowed_roots, must_exist=True, require_dir=True
-    )
+    resolved = _resolve_selected_dir(path_str, allowed_roots, allow_any_root)
     if recording_dir is not None and recording_dir.exists():
-        rec_resolved = recording_dir.resolve(strict=True)
-        if (
-            resolved == rec_resolved
-            or resolved.is_relative_to(rec_resolved)
-            or rec_resolved.is_relative_to(resolved)
-        ):
-            raise PathSecurityError(
-                "Export directory cannot overlap with recording directory",
-                status_code=400,
-            )
+        assert_separate_dirs(recording_dir.resolve(strict=True), resolved)
 
-    probe_file = resolved / f".bsc_write_probe_{secrets.token_hex(6)}"
     try:
-        probe_file.write_bytes(b"ok")
-        probe_file.unlink()
+        with tempfile.TemporaryFile(dir=resolved) as probe:
+            probe.write(b"ok")
+            probe.seek(0)
+            probe.read(2)
     except OSError as exc:
         raise PathSecurityError(
             "Export directory is not writable (check container volume permissions)",
@@ -189,8 +194,10 @@ def validate_export_dir(
 def assert_not_overwriting_source(output_path: Path, source_path: Path) -> None:
     """Guard against writing an export over the original recording file."""
     source_resolved = source_path.resolve(strict=False)
-    output_resolved = _resolve_pending_path(output_path)
-    if output_resolved == source_resolved:
+    output_resolved = output_path.resolve(strict=False)
+    if output_resolved == source_resolved or (
+        output_resolved.exists() and output_resolved.samefile(source_resolved)
+    ):
         raise PathSecurityError(
             "Refusing to overwrite original recording file", status_code=403
         )

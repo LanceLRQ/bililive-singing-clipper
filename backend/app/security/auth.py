@@ -83,15 +83,22 @@ def authenticate_user(db: Session, username: str, password: str) -> User | None:
 
 def bootstrap_admin_user(db: Session, settings: Settings) -> User:
     """Create the initial admin account from environment settings if absent."""
-    existing_admin = db.scalar(
-        select(User).where(User.role == UserRole.ADMIN.value).limit(1)
-    )
+    admins = select(User).where(User.role == UserRole.ADMIN.value)
+    if settings.desktop_mode:
+        admins = admins.where(User.is_active.is_(True)).order_by(User.id)
+    existing_admin = db.scalar(admins.limit(1))
     if existing_admin is not None:
         return existing_admin
 
+    username = settings.admin_username
+    password = settings.admin_password
+    if settings.desktop_mode and db.scalar(select(User.id).where(User.username == username)):
+        # 保留禁用账号的状态，给经过宿主认证的桌面会话创建独立身份。
+        username = f"desktop-{secrets.token_hex(12)}"
+        password = secrets.token_urlsafe(32)
     user = User(
-        username=settings.admin_username,
-        password_hash=hash_password(settings.admin_password),
+        username=username,
+        password_hash=hash_password(password),
         role=UserRole.ADMIN.value,
         is_active=True,
     )

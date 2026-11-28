@@ -2,13 +2,16 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.db.models import SystemSetting
+from app.db.models import AnalysisRun, ExportJob, SystemSetting
 from app.schemas import DirectorySettingsPayload
 from app.security.path_guard import (
     PathSecurityError,
+    assert_separate_dirs,
+    effective_roots,
     validate_export_dir,
     validate_recording_dir,
 )
@@ -19,6 +22,32 @@ from app.services.recording_parser import (
 )
 
 APP_SETTINGS_KEY = "app_settings"
+
+
+def is_desktop_free_paths(settings: Settings) -> bool:
+    return settings.desktop_mode or settings.allow_any_local_dirs
+
+
+def get_effective_recording_roots(
+    db: Session, settings: Settings, rec_dir: Path | None = None
+) -> list[Path]:
+    if not is_desktop_free_paths(settings):
+        return settings.recording_roots
+    return effective_roots(
+        rec_dir or get_validated_recording_dir(db, settings), settings.recording_roots,
+        allow_any_root=True,
+    )
+
+
+def get_effective_export_roots(
+    db: Session, settings: Settings, exp_dir: Path | None = None
+) -> list[Path]:
+    if not is_desktop_free_paths(settings):
+        return settings.export_roots
+    return effective_roots(
+        exp_dir or get_validated_export_dir(db, settings), settings.export_roots,
+        allow_any_root=True,
+    )
 
 
 def default_app_settings(settings: Settings) -> dict[str, Any]:
@@ -65,47 +94,54 @@ def update_app_settings(
     user_id: int,
 ) -> dict[str, Any]:
     """Validate directory boundaries and persist updated settings."""
-    current = get_app_settings(db, settings)
+    previous = get_app_settings(db, settings)
+    current = previous.copy()
 
     target_rec_str = (
         payload.recording_dir.strip()
         if payload.recording_dir is not None
-        else str(current["recording_dir"])
+        else str(current["recording_dir"]).strip()
     )
     target_exp_str = (
         payload.export_dir.strip()
         if payload.export_dir is not None
-        else str(current["export_dir"])
+        else str(current["export_dir"]).strip()
     )
 
-    validated_rec: Path | None = None
+    allow_any_root = is_desktop_free_paths(settings)
+    validated_rec = Path(target_rec_str) if target_rec_str else None
     if payload.recording_dir is not None:
-        validated_rec = validate_recording_dir(target_rec_str, settings.recording_roots)
+        validated_rec = validate_recording_dir(
+            target_rec_str, settings.recording_roots, allow_any_root=allow_any_root
+        )
         current["recording_dir"] = str(validated_rec)
-    else:
-        existing_rec = Path(target_rec_str)
-        if existing_rec.exists():
-            validated_rec = existing_rec
 
     if payload.export_dir is not None:
         validated_exp = validate_export_dir(
-            target_exp_str, settings.export_roots, recording_dir=validated_rec
+            target_exp_str, settings.export_roots, recording_dir=validated_rec,
+            allow_any_root=allow_any_root,
         )
         current["export_dir"] = str(validated_exp)
-    elif payload.recording_dir is not None and validated_rec is not None:
-        # Ensure newly changed recording_dir does not overlap existing export_dir.
+    elif payload.recording_dir is not None and target_exp_str:
         existing_exp = Path(target_exp_str)
         if existing_exp.exists():
-            exp_resolved = existing_exp.resolve(strict=True)
-            if (
-                exp_resolved == validated_rec
-                or exp_resolved.is_relative_to(validated_rec)
-                or validated_rec.is_relative_to(exp_resolved)
-            ):
-                raise PathSecurityError(
-                    "Recording directory cannot overlap with current export directory",
-                    status_code=400,
-                )
+            assert_separate_dirs(validated_rec, existing_exp.resolve(strict=True))
+
+    if settings.desktop_mode:
+        changed_dirs = {
+            key for key in ("recording_dir", "export_dir")
+            if current[key] != previous[key]
+            and (not previous[key].strip() or Path(previous[key]).resolve() != Path(current[key]))
+        }
+        active = ("queued", "running")
+        if "recording_dir" in changed_dirs and db.scalar(
+            select(AnalysisRun.id).where(AnalysisRun.status.in_(active)).limit(1)
+        ):
+            raise HTTPException(409, "有识别任务正在排队或运行，完成或取消后才能更换录制目录")
+        if changed_dirs and db.scalar(
+            select(ExportJob.id).where(ExportJob.status.in_(active)).limit(1)
+        ):
+            raise HTTPException(409, "有导出任务正在排队或运行，完成或取消后才能更换录制或切片目录")
 
     for field in (
         "export_subfolder_mode",
@@ -157,14 +193,22 @@ def update_app_settings(
 
 
 def get_validated_recording_dir(db: Session, settings: Settings) -> Path:
-    app_cfg = get_app_settings(db, settings)
-    return validate_recording_dir(str(app_cfg["recording_dir"]), settings.recording_roots)
+    path = str(get_app_settings(db, settings)["recording_dir"]).strip()
+    if not path:
+        raise PathSecurityError("尚未配置录制目录，请先前往系统设置或首页选择目录", status_code=400)
+    return validate_recording_dir(
+        path, settings.recording_roots, allow_any_root=is_desktop_free_paths(settings)
+    )
 
 
 def get_validated_export_dir(db: Session, settings: Settings) -> Path:
     app_cfg = get_app_settings(db, settings)
-    rec_raw = str(app_cfg["recording_dir"])
+    path = str(app_cfg["export_dir"]).strip()
+    if not path:
+        raise PathSecurityError("尚未配置切片目录，请先选择导出输出目录", status_code=400)
+    rec_raw = str(app_cfg["recording_dir"]).strip()
     rec_path = Path(rec_raw) if rec_raw else None
     return validate_export_dir(
-        str(app_cfg["export_dir"]), settings.export_roots, recording_dir=rec_path
+        path, settings.export_roots, recording_dir=rec_path,
+        allow_any_root=is_desktop_free_paths(settings),
     )

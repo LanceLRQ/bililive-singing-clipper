@@ -1,10 +1,13 @@
 import json
 import math
-import shutil
 import struct
 import subprocess
 import threading
 from pathlib import Path
+
+from app.services.local_runner import is_shutting_down
+from app.services.media_probe import resolve_ffmpeg_bin
+from app.services.subprocess_registry import graceful_kill_process, tracked_subprocess
 
 WAVEFORM_SAMPLE_RATE = 8000
 DEFAULT_WINDOW_MS = 500
@@ -54,39 +57,11 @@ def extract_waveform_envelope(
     source_mtime_ns: int = 0,
 ) -> dict:
     """Decode audio via FFmpeg pipe and stream-compute normalized RMS peaks in O(1) RAM."""
-    ffmpeg_bin = shutil.which("ffmpeg")
+    ffmpeg_bin = resolve_ffmpeg_bin()
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg binary not found in PATH")
 
     samples_per_window = max(1, (WAVEFORM_SAMPLE_RATE * window_ms) // 1000)
-
-    proc = subprocess.Popen(
-        [
-            ffmpeg_bin,
-            "-v",
-            "error",
-            "-i",
-            str(video_path),
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            str(WAVEFORM_SAMPLE_RATE),
-            "-f",
-            "f32le",
-            "pipe:1",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    assert proc.stdout is not None
-    assert proc.stderr is not None
-
-    stderr_holder: list[bytes] = []
-    stderr_thread = threading.Thread(
-        target=_drain_stderr_tail, args=(proc.stderr, stderr_holder), daemon=True
-    )
-    stderr_thread.start()
 
     rms_values: list[float] = []
     max_rms = 0.0
@@ -105,30 +80,51 @@ def extract_waveform_envelope(
         win_sum_sq = 0.0
         win_count = 0
 
-    try:
-        while True:
-            chunk = proc.stdout.read(_READ_BUFFER_BYTES)
-            if not chunk:
-                break
-            data = leftover + chunk
-            aligned_len = (len(data) // 4) * 4
-            leftover = data[aligned_len:]
-            if aligned_len == 0:
-                continue
-
-            for (sample,) in struct.iter_unpack("<f", memoryview(data)[:aligned_len]):
-                if math.isfinite(sample):
-                    win_sum_sq += sample * sample
-                win_count += 1
-                if win_count >= samples_per_window:
-                    _flush_window()
-    finally:
-        proc.stdout.close()
-
+    with tracked_subprocess(
+        [
+            ffmpeg_bin,
+            "-v",
+            "error",
+            "-i",
+            str(video_path),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            str(WAVEFORM_SAMPLE_RATE),
+            "-f",
+            "f32le",
+            "pipe:1",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as proc:
+        stderr_holder: list[bytes] = []
+        stderr_thread = threading.Thread(
+            target=_drain_stderr_tail, args=(proc.stderr, stderr_holder), daemon=True
+        )
+        stderr_thread.start()
+        try:
+            while not is_shutting_down():
+                chunk = proc.stdout.read(_READ_BUFFER_BYTES)
+                if not chunk:
+                    break
+                data = leftover + chunk
+                aligned_len = (len(data) // 4) * 4
+                leftover = data[aligned_len:]
+                for (sample,) in struct.iter_unpack("<f", memoryview(data)[:aligned_len]):
+                    if math.isfinite(sample):
+                        win_sum_sq += sample * sample
+                    win_count += 1
+                    if win_count >= samples_per_window:
+                        _flush_window()
+            if is_shutting_down():
+                raise RuntimeError("应用正在关闭，已中断波形提取")
+            return_code = proc.wait(timeout=30)
+        finally:
+            graceful_kill_process(proc)
+            stderr_thread.join()
     _flush_window()
-    return_code = proc.wait(timeout=30)
-    stderr_thread.join(timeout=5)
-    proc.stderr.close()
 
     if return_code != 0:
         err_text = (
@@ -168,11 +164,11 @@ def extract_audio_chunk_pcm(
     sample_rate: int = 16000,
 ) -> bytes:
     """Decode a bounded audio slice to mono 16kHz f32le PCM bytes for chunked AI inference."""
-    ffmpeg_bin = shutil.which("ffmpeg")
+    ffmpeg_bin = resolve_ffmpeg_bin()
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg binary not found in PATH")
 
-    proc = subprocess.run(
+    with tracked_subprocess(
         [
             ffmpeg_bin,
             "-v",
@@ -192,11 +188,11 @@ def extract_audio_chunk_pcm(
             "f32le",
             "pipe:1",
         ],
-        capture_output=True,
-        check=False,
-        timeout=180,
-    )
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as proc:
+        stdout, stderr = proc.communicate(timeout=180)
     if proc.returncode != 0:
-        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        err = stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"FFmpeg chunk decode failed (exit {proc.returncode}): {err}")
-    return proc.stdout
+    return stdout

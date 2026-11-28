@@ -14,6 +14,7 @@ from app.db.models import (
     Project,
     ProjectStatus,
     SourceFile,
+    TaskLog,
 )
 from app.schemas import (
     AnalysisRunOut,
@@ -35,7 +36,12 @@ from app.security.path_guard import (
 from app.services.export_progress import get_jobs_progress_batch, summarize_files_progress
 from app.services.media_probe import compute_sampled_hash, probe_video_metadata
 from app.services.recording_parser import CompiledRecordingRules
-from app.services.settings_service import get_app_settings
+from app.services.settings_service import (
+    get_app_settings,
+    get_effective_recording_roots,
+    get_validated_recording_dir,
+)
+from app.services.waveform import extract_waveform_envelope, get_waveform_cache_path
 
 
 def _resolve_recording_rules(
@@ -251,6 +257,58 @@ def probe_source_file(
     return sf
 
 
+def generate_project_waveform(
+    db: Session, settings: Settings, project_id: int, task_id: str
+) -> dict:
+    """Generate and persist a waveform with the same semantics in both executors."""
+    project = db.get(Project, project_id)
+    if project is None:
+        return {"status": "not_found"}
+    try:
+        sf = project.source_file
+        rec_dir = get_validated_recording_dir(db, settings)
+        resolved, _ = resolve_subpath(
+            rec_dir,
+            sf.relative_path,
+            get_effective_recording_roots(db, settings, rec_dir),
+            must_exist=True,
+            require_file=True,
+        )
+        stat = resolved.stat()
+        cache_path = get_waveform_cache_path(settings.app_cache_dir, sf.id)
+        data = extract_waveform_envelope(
+            resolved,
+            cache_path,
+            source_size=stat.st_size,
+            source_mtime_ns=stat.st_mtime_ns,
+        )
+        sf.waveform_path = str(cache_path)
+        db.add(
+            TaskLog(
+                task_type="waveform",
+                celery_task_id=task_id,
+                project_id=project_id,
+                level="info",
+                message=f"后台生成波形完成（{data['sample_count']} 个采样点）",
+            )
+        )
+        db.commit()
+        return {"status": "ready", **data}
+    except Exception as exc:
+        db.rollback()
+        db.add(
+            TaskLog(
+                task_type="waveform",
+                celery_task_id=task_id,
+                project_id=project_id,
+                level="error",
+                message=str(exc),
+            )
+        )
+        db.commit()
+        raise
+
+
 def list_projects(
     db: Session,
     *,
@@ -347,7 +405,7 @@ def get_project_detail(
         for ef in all_files:
             export_files_by_job.setdefault(ef.export_job_id, []).append(ef)
         effective_redis_url = (
-            redis_url if redis_url is not None else (settings or get_settings()).redis_url
+            redis_url if redis_url is not None else (settings or get_settings()).effective_redis_url
         )
         live_batch = get_jobs_progress_batch(effective_redis_url, job_ids)
 

@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any
 
-from redis import Redis
-from redis.exceptions import RedisError
+if TYPE_CHECKING:
+    from redis import Redis
 
 PROGRESS_KEY_PREFIX = "bsc:export_progress:job:"
 PROGRESS_TTL_SECONDS = 3600
@@ -19,9 +20,14 @@ _LOCAL_PROGRESS: dict[int, dict[int, dict[str, Any]]] = {}
 _REDIS_CLIENTS: dict[str, Redis] = {}
 
 
-def _get_redis_client(redis_url: str | None) -> Redis | None:
+@contextmanager
+def _redis_connection(redis_url: str | None) -> Iterator[Redis | None]:
     if not redis_url:
-        return None
+        yield None
+        return
+
+    from redis import Redis, RedisError
+
     with _LOCK:
         client = _REDIS_CLIENTS.get(redis_url)
         if client is None:
@@ -32,7 +38,10 @@ def _get_redis_client(redis_url: str | None) -> Redis | None:
                 socket_timeout=0.5,
             )
             _REDIS_CLIENTS[redis_url] = client
-        return client
+    try:
+        yield client
+    except (RedisError, OSError):
+        pass
 
 
 def _job_key(job_id: int) -> str:
@@ -78,17 +87,13 @@ def set_file_progress(
     with _LOCK:
         _LOCAL_PROGRESS.setdefault(job_id, {})[file_id] = payload
 
-    client = _get_redis_client(redis_url)
-    if client is None:
-        return
-    try:
-        key = _job_key(job_id)
-        pipe = client.pipeline()
-        pipe.hset(key, str(file_id), json.dumps(payload))
-        pipe.expire(key, PROGRESS_TTL_SECONDS)
-        pipe.execute()
-    except (RedisError, OSError):
-        pass
+    with _redis_connection(redis_url) as client:
+        if client is not None:
+            key = _job_key(job_id)
+            pipe = client.pipeline()
+            pipe.hset(key, str(file_id), json.dumps(payload))
+            pipe.expire(key, PROGRESS_TTL_SECONDS)
+            pipe.execute()
 
 
 def clear_file_progress(redis_url: str | None, job_id: int, file_id: int) -> None:
@@ -98,13 +103,9 @@ def clear_file_progress(redis_url: str | None, job_id: int, file_id: int) -> Non
         if job_bucket is not None:
             job_bucket.pop(file_id, None)
 
-    client = _get_redis_client(redis_url)
-    if client is None:
-        return
-    try:
-        client.hdel(_job_key(job_id), str(file_id))
-    except (RedisError, OSError):
-        pass
+    with _redis_connection(redis_url) as client:
+        if client is not None:
+            client.hdel(_job_key(job_id), str(file_id))
 
 
 def clear_job_progress(redis_url: str | None, job_id: int) -> None:
@@ -112,13 +113,9 @@ def clear_job_progress(redis_url: str | None, job_id: int) -> None:
     with _LOCK:
         _LOCAL_PROGRESS.pop(job_id, None)
 
-    client = _get_redis_client(redis_url)
-    if client is None:
-        return
-    try:
-        client.delete(_job_key(job_id))
-    except (RedisError, OSError):
-        pass
+    with _redis_connection(redis_url) as client:
+        if client is not None:
+            client.delete(_job_key(job_id))
 
 
 def _parse_redis_hash(raw: dict[str, str]) -> dict[int, dict[str, Any]]:
@@ -148,9 +145,8 @@ def get_jobs_progress_batch(
     if not unique_ids:
         return {}
 
-    client = _get_redis_client(redis_url)
-    if client is not None:
-        try:
+    with _redis_connection(redis_url) as client:
+        if client is not None:
             pipe = client.pipeline()
             for jid in unique_ids:
                 pipe.hgetall(_job_key(jid))
@@ -159,8 +155,6 @@ def get_jobs_progress_batch(
             for jid, raw in zip(unique_ids, responses, strict=True):
                 result[jid] = _parse_redis_hash(raw or {})
             return result
-        except (RedisError, OSError):
-            pass
 
     with _LOCK:
         return {

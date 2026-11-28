@@ -19,12 +19,17 @@ from app.schemas import (
 )
 from app.security.path_guard import (
     PathSecurityError,
+    assert_separate_dirs,
     validate_export_dir,
     validate_recording_dir,
 )
 from app.services.file_browser import browse_admin_roots
 from app.services.recording_parser import CompiledRecordingRules, validate_regex_pattern
-from app.services.settings_service import get_app_settings, update_app_settings
+from app.services.settings_service import (
+    get_app_settings,
+    is_desktop_free_paths,
+    update_app_settings,
+)
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -32,6 +37,8 @@ router = APIRouter(prefix="/api/settings", tags=["settings"])
 def _format_settings(app_cfg: dict, settings: Settings, is_admin: bool) -> SettingsOut:
     return SettingsOut(
         can_manage_paths=is_admin,
+        desktop_mode=settings.desktop_mode,
+        allow_any_local_dirs=settings.allow_any_local_dirs,
         recording_dir=str(app_cfg["recording_dir"]) if is_admin else None,
         export_dir=str(app_cfg["export_dir"]) if is_admin else None,
         allowed_recording_roots=[str(p) for p in settings.recording_roots] if is_admin else [],
@@ -77,19 +84,34 @@ def validate_directory(
     settings: Settings = Depends(get_settings),
 ) -> ValidateDirResponse:
     app_cfg = get_app_settings(db, settings)
+    allow_any_root = is_desktop_free_paths(settings)
     try:
         if payload.kind == "recording":
-            validate_recording_dir(payload.path, settings.recording_roots)
+            rec_dir = validate_recording_dir(
+                payload.path, settings.recording_roots, allow_any_root=allow_any_root
+            )
+            exp_raw = str(app_cfg["export_dir"]).strip()
+            if exp_raw and Path(exp_raw).exists():
+                assert_separate_dirs(rec_dir, Path(exp_raw).resolve(strict=True))
             return ValidateDirResponse(
                 valid=True,
-                message="录制目录验证通过（路径在允许根目录内且可读）",
+                message=(
+                    "录制目录验证通过（可读）" if allow_any_root
+                    else "录制目录验证通过（路径在允许根目录内且可读）"
+                ),
                 readable=True,
             )
-        rec_path = Path(str(app_cfg["recording_dir"])) if app_cfg.get("recording_dir") else None
-        validate_export_dir(payload.path, settings.export_roots, recording_dir=rec_path)
+        rec_raw = str(app_cfg["recording_dir"]).strip()
+        validate_export_dir(
+            payload.path, settings.export_roots, recording_dir=Path(rec_raw) if rec_raw else None,
+            allow_any_root=allow_any_root,
+        )
         return ValidateDirResponse(
             valid=True,
-            message="切片目录验证通过（路径在允许根目录内且具备写权限）",
+            message=(
+                "切片目录验证通过（可写）" if allow_any_root
+                else "切片目录验证通过（路径在允许根目录内且具备写权限）"
+            ),
             writable=True,
         )
     except PathSecurityError as exc:
@@ -109,7 +131,10 @@ def browse_roots(
     settings: Settings = Depends(get_settings),
 ) -> DirectoryBrowseResponse:
     roots = settings.recording_roots if kind == "recording" else settings.export_roots
-    return browse_admin_roots(kind=kind, allowed_roots=roots, target_path=path)
+    return browse_admin_roots(
+        kind=kind, allowed_roots=roots, target_path=path,
+        allow_any_root=is_desktop_free_paths(settings),
+    )
 
 
 @router.post("/test-recording-pattern", response_model=TestRecordingPatternResponse)

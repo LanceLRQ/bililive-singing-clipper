@@ -1,13 +1,9 @@
 from app.config import get_settings
-from app.db.models import Project, SourceFile, TaskLog
 from app.db.session import get_session_factory
-from app.security.path_guard import resolve_subpath
-from app.services.project_service import probe_source_file
-from app.services.settings_service import get_validated_recording_dir
-from app.services.waveform import (
-    DEFAULT_WINDOW_MS,
-    extract_waveform_envelope,
-    get_waveform_cache_path,
+from app.services.project_service import generate_project_waveform, probe_source_file
+from app.services.settings_service import (
+    get_effective_recording_roots,
+    get_validated_recording_dir,
 )
 from app.workers.celery_app import celery_app
 
@@ -22,7 +18,7 @@ def probe_source_file_task(relative_path: str) -> dict:
         sf = probe_source_file(
             session,
             recording_dir,
-            settings.recording_roots,
+            get_effective_recording_roots(session, settings, recording_dir),
             relative_path,
             compute_hash=True,
         )
@@ -38,57 +34,11 @@ def probe_source_file_task(relative_path: str) -> dict:
 @celery_app.task(bind=True, name="app.workers.tasks.generate_waveform_task")
 def generate_waveform_task(self, project_id: int) -> dict:
     """Background task to extract streaming audio waveform envelope."""
-    settings = get_settings()
-    session = get_session_factory()()
-    try:
-        row = (
-            session.query(Project, SourceFile)
-            .join(SourceFile, Project.source_file_id == SourceFile.id)
-            .filter(Project.id == project_id)
-            .first()
-        )
-        if row is None:
-            return {"status": "not_found"}
-        project, sf = row
-        rec_dir = get_validated_recording_dir(session, settings)
-        resolved, _ = resolve_subpath(
-            rec_dir, sf.relative_path, settings.recording_roots, must_exist=True, require_file=True
-        )
-        stat = resolved.stat()
-        cache_path = get_waveform_cache_path(settings.app_cache_dir, sf.id)
-        data = extract_waveform_envelope(
-            resolved,
-            cache_path,
-            window_ms=DEFAULT_WINDOW_MS,
-            source_size=int(stat.st_size),
-            source_mtime_ns=int(stat.st_mtime_ns),
-        )
-        sf.waveform_path = str(cache_path)
-        session.add(
-            TaskLog(
-                task_type="waveform",
-                celery_task_id=self.request.id,
-                project_id=project.id,
-                level="info",
-                message=f"后台生成波形完成（{data['sample_count']} 个采样点）",
-            )
-        )
-        session.commit()
-        return {"status": "ready", "sample_count": data["sample_count"]}
-    except Exception as exc:
-        session.add(
-            TaskLog(
-                task_type="waveform",
-                celery_task_id=self.request.id,
-                project_id=project_id,
-                level="error",
-                message=str(exc),
-            )
-        )
-        session.commit()
-        raise
-    finally:
-        session.close()
+    with get_session_factory()() as session:
+        result = generate_project_waveform(session, get_settings(), project_id, self.request.id)
+        if result["status"] == "ready":
+            return {"status": "ready", "sample_count": result["sample_count"]}
+        return result
 
 
 @celery_app.task(bind=True, name="app.workers.tasks.run_ai_analysis_task")

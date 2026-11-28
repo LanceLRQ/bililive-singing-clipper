@@ -1,4 +1,5 @@
 import shutil
+import sys
 from pathlib import Path
 
 from app.ai.pipeline import DEFAULT_CHUNK_SEC, plan_chunks, resolve_device
@@ -111,7 +112,8 @@ def test_restart_recovery_resumes_interrupted_tasks_and_ignores_unconfirmed_expo
         assert sorted(f.status for f in files) == ["completed", "queued"]
 
 
-def test_long_video_2h_and_6h_chunking_and_cpu_fallback():
+def test_long_video_2h_and_6h_chunking_and_cpu_fallback(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")  # Ubuntu 服务端使用 NVENC 或软件编码。
     chunks_2h = plan_chunks(2 * 3600 * 1000, chunk_sec=DEFAULT_CHUNK_SEC)
     chunks_6h = plan_chunks(6 * 3600 * 1000, chunk_sec=DEFAULT_CHUNK_SEC)
     assert len(chunks_2h) == 24

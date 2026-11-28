@@ -18,6 +18,7 @@ from app.security.path_guard import (
     PathSecurityError,
     resolve_subpath,
     resolve_within_roots,
+    validate_recording_dir,
 )
 from app.services.recording_parser import CompiledRecordingRules
 
@@ -296,14 +297,23 @@ def browse_admin_roots(
     kind: Literal["recording", "export"],
     allowed_roots: list[Path],
     target_path: str | None = None,
+    *,
+    allow_any_root: bool = False,
 ) -> DirectoryBrowseResponse:
     """Allow administrators to browse directories within configured allowed roots."""
-    existing_roots = [str(r.resolve(strict=True)) for r in allowed_roots if r.exists()]
-    if not existing_roots:
-        raise PathSecurityError("No allowed root directory exists on disk", status_code=404)
-
-    chosen = target_path.strip() if target_path else existing_roots[0]
-    current = resolve_within_roots(chosen, allowed_roots, must_exist=True, require_dir=True)
+    if allow_any_root:
+        current = validate_recording_dir(
+            str(Path.home()) if target_path is None else target_path,
+            allowed_roots, allow_any_root=True,
+        )
+        allowed_roots = [Path(current.anchor)]
+        existing_roots = [current.anchor]
+    else:
+        existing_roots = [str(r.resolve(strict=True)) for r in allowed_roots if r.exists()]
+        if not existing_roots:
+            raise PathSecurityError("No allowed root directory exists on disk", status_code=404)
+        chosen = target_path.strip() if target_path else existing_roots[0]
+        current = resolve_within_roots(chosen, allowed_roots, must_exist=True, require_dir=True)
 
     parent_path: str | None = None
     parent_candidate = current.parent
@@ -322,7 +332,8 @@ def browse_admin_roots(
             continue
         try:
             resolved_entry = resolve_within_roots(
-                entry, allowed_roots, must_exist=True, require_dir=True
+                entry, [current] if allow_any_root else allowed_roots,
+                must_exist=True, require_dir=True,
             )
         except PathSecurityError:
             continue

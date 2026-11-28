@@ -21,7 +21,10 @@ from app.services.project_service import (
     get_project_detail,
     list_projects,
 )
-from app.services.settings_service import get_validated_recording_dir
+from app.services.settings_service import (
+    get_effective_recording_roots,
+    get_validated_recording_dir,
+)
 
 router = APIRouter(prefix="/api", tags=["projects"])
 
@@ -64,7 +67,8 @@ def create_projects_batch(
 ) -> BatchProjectResponse:
     rec_dir = get_validated_recording_dir(db, settings)
     return ensure_projects_for_paths(
-        db, rec_dir, settings.recording_roots, payload.relative_paths, settings=settings
+        db, rec_dir, get_effective_recording_roots(db, settings, rec_dir),
+        payload.relative_paths, settings=settings
     )
 
 
@@ -76,16 +80,17 @@ def create_projects_from_folder(
     settings: Settings = Depends(get_settings),
 ) -> BatchProjectResponse:
     rec_dir = get_validated_recording_dir(db, settings)
+    recording_roots = get_effective_recording_roots(db, settings, rec_dir)
     paths = collect_supported_videos_in_folder(
         rec_dir,
-        settings.recording_roots,
+        recording_roots,
         folder_relative_path=payload.folder_path,
         recursive=payload.recursive,
     )
     if not paths:
         return BatchProjectResponse(created_count=0, existing_count=0, projects=[])
     return ensure_projects_for_paths(
-        db, rec_dir, settings.recording_roots, paths, settings=settings
+        db, rec_dir, recording_roots, paths, settings=settings
     )
 
 
@@ -97,7 +102,7 @@ def read_project_detail(
     settings: Settings = Depends(get_settings),
 ) -> ProjectDetailOut:
     detail = get_project_detail(
-        db, project_id, redis_url=settings.redis_url, settings=settings
+        db, project_id, redis_url=settings.effective_redis_url, settings=settings
     )
     if detail is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")

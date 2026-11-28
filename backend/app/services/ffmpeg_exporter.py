@@ -1,14 +1,23 @@
+import os
+import queue
 import re
 import shutil
-import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.services import media_probe
+from app.services.local_runner import is_shutting_down
 from app.services.media_probe import probe_video_metadata
+from app.services.subprocess_registry import (
+    graceful_kill_process,
+    run_media_probe,
+    tracked_subprocess,
+)
 
 _STDERR_CAP_BYTES = 4 * 1024 * 1024
 _ENCODER_CACHE: dict[str, bool] = {}
@@ -49,6 +58,12 @@ def dedup_output_path(target: Path) -> Path:
     return parent / f"{stem}_{ts}{suffix}"
 
 
+def _resolve_ffmpeg_binary() -> str | None:
+    return (
+        os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg") or media_probe.resolve_ffmpeg_bin()
+    )
+
+
 def _encoder_really_available(ffmpeg_bin: str, encoder: str) -> bool:
     cache_key = f"{ffmpeg_bin}:{encoder}"
     with _ENCODER_LOCK:
@@ -85,14 +100,11 @@ def _encoder_really_available(ffmpeg_bin: str, encoder: str) -> bool:
                 "1",
             ]
         )
+    elif encoder.endswith("_videotoolbox"):
+        cmd.extend(["-pix_fmt", "yuv420p", "-q:v", "65", "-allow_sw", "1"])
     cmd.extend(["-frames:v", "1", "-f", "null", "-"])
 
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        check=False,
-        timeout=10,
-    )
+    proc = run_media_probe(cmd, timeout=10)
     ok = proc.returncode == 0
     with _ENCODER_LOCK:
         _ENCODER_CACHE[cache_key] = ok
@@ -102,14 +114,17 @@ def _encoder_really_available(ffmpeg_bin: str, encoder: str) -> bool:
 def resolve_video_encoder(ffmpeg_bin: str, codec_hint: str, *, allow_gpu: bool = True) -> str:
     hint = (codec_hint or "h264").lower()
     if hint in ("h265", "hevc"):
-        if allow_gpu and _encoder_really_available(ffmpeg_bin, "hevc_nvenc"):
-            return "hevc_nvenc"
-        return "libx265"
-    if hint in ("h264", "auto"):
-        if allow_gpu and _encoder_really_available(ffmpeg_bin, "h264_nvenc"):
-            return "h264_nvenc"
-        return "libx264"
-    return codec_hint
+        prefix, software = "hevc", "libx265"
+    elif hint in ("h264", "auto"):
+        prefix, software = "h264", "libx264"
+    else:
+        return codec_hint
+    if allow_gpu:
+        for backend in (["nvenc", "videotoolbox"] if sys.platform == "darwin" else ["nvenc"]):
+            encoder = f"{prefix}_{backend}"
+            if _encoder_really_available(ffmpeg_bin, encoder):
+                return encoder
+    return software
 
 
 def build_ffmpeg_clip_args(
@@ -210,6 +225,9 @@ def build_ffmpeg_clip_args(
                     "1",
                 ]
             )
+        elif resolved_v.endswith("_videotoolbox"):
+            quality = max(25, min(90, round(105 - crf * 2)))
+            args.extend(["-q:v", str(quality), "-allow_sw", "1"])
         else:
             args.extend(["-crf", str(crf), "-preset", "medium"])
 
@@ -234,15 +252,12 @@ def _drain_stderr_ring(pipe, target: list[bytes]) -> None:
     target.append(bytes(buf))
 
 
-def _graceful_kill(proc: subprocess.Popen) -> None:
+def _read_progress(pipe, lines: queue.Queue[str | None]) -> None:
     try:
-        proc.send_signal(signal.SIGTERM)
-        proc.wait(timeout=3)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait(timeout=5)
-    except OSError:
-        pass
+        for line in pipe:
+            lines.put(line)
+    finally:
+        lines.put(None)
 
 
 ProgressCallback = Callable[[float, int | None, float | None, int], None]
@@ -363,67 +378,66 @@ def _run_ffmpeg_clip_once(
         use_cuda_hwaccel=use_cuda_hwaccel,
     )
 
-    proc = subprocess.Popen(
-        args,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    assert proc.stdout is not None
-    assert proc.stderr is not None
-
-    stderr_holder: list[bytes] = []
-    # Open raw buffer on stderr to cap memory safely
-    stderr_thread = threading.Thread(
-        target=_drain_stderr_ring, args=(proc.stderr.buffer, stderr_holder), daemon=True
-    )
-    stderr_thread.start()
-
-    target_duration_ms = max(1, end_ms - start_ms)
-    started_mono = time.monotonic()
-    last_emit_mono = 0.0
-    progress_fields: dict[str, str] = {}
-    cancelled = False
-    try:
-        for line in proc.stdout:
-            if is_cancelled and is_cancelled():
-                cancelled = True
-                _graceful_kill(proc)
-                break
-            stripped = line.strip()
-            if "=" in stripped:
-                key, _, value = stripped.partition("=")
-                progress_fields[key.strip()] = value.strip()
-                if key.strip() == "progress":
-                    now_mono = time.monotonic()
-                    is_end = value.strip() == "end"
-                    should_emit = (
-                        is_end or last_emit_mono == 0.0 or now_mono - last_emit_mono >= 0.5
-                    )
-                    if on_progress is not None and should_emit:
-                        pct, eta_sec, speed, processed_ms = parse_ffmpeg_progress_fields(
-                            progress_fields,
-                            target_duration_ms,
-                            elapsed_seconds=max(0.0, now_mono - started_mono),
-                        )
-                        on_progress(pct, eta_sec, speed, processed_ms)
-                        last_emit_mono = now_mono
-                    if is_end:
-                        break
-                    progress_fields.clear()
-    finally:
-        proc.stdout.close()
-
-    if cancelled:
-        stderr_thread.join(timeout=3)
-        proc.stderr.close()
-        if output_path.exists():
-            output_path.unlink(missing_ok=True)
+    if is_shutting_down() or (is_cancelled and is_cancelled()):
         raise ClipCancelledError("Export cancelled by user")
 
-    rc = proc.wait(timeout=30)
-    stderr_thread.join(timeout=5)
-    proc.stderr.close()
+    with tracked_subprocess(
+        args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    ) as proc:
+        stderr_holder: list[bytes] = []
+        stderr_thread = threading.Thread(
+            target=_drain_stderr_ring, args=(proc.stderr.buffer, stderr_holder), daemon=True
+        )
+        stderr_thread.start()
+        lines: queue.Queue[str | None] = queue.Queue()
+        reader = threading.Thread(target=_read_progress, args=(proc.stdout, lines), daemon=True)
+        reader.start()
+
+        target_duration_ms = max(1, end_ms - start_ms)
+        started_mono = time.monotonic()
+        last_emit_mono = 0.0
+        next_cancel_check = 0.0
+        progress_fields: dict[str, str] = {}
+        try:
+            while True:
+                now_mono = time.monotonic()
+                if is_shutting_down() or (
+                    now_mono >= next_cancel_check and is_cancelled and is_cancelled()
+                ):
+                    raise ClipCancelledError("Export cancelled by user")
+                if now_mono >= next_cancel_check:
+                    next_cancel_check = now_mono + 0.25
+                try:
+                    line = lines.get(timeout=0.25)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    break
+                key, sep, value = line.strip().partition("=")
+                if not sep:
+                    continue
+                progress_fields[key] = value
+                if key == "progress":
+                    is_end = value == "end"
+                    if on_progress and (is_end or now_mono - last_emit_mono >= 0.5):
+                        progress = parse_ffmpeg_progress_fields(
+                            progress_fields, target_duration_ms,
+                            elapsed_seconds=max(0.0, now_mono - started_mono),
+                        )
+                        on_progress(*progress)
+                        last_emit_mono = now_mono
+                    progress_fields.clear()
+            rc = proc.wait(timeout=30)
+            if is_shutting_down() or (is_cancelled and is_cancelled()):
+                raise ClipCancelledError("Export cancelled by user")
+        except ClipCancelledError:
+            graceful_kill_process(proc)
+            output_path.unlink(missing_ok=True)
+            raise
+        finally:
+            graceful_kill_process(proc)
+            reader.join()
+            stderr_thread.join()
 
     if rc != 0:
         err_msg = (
@@ -462,7 +476,7 @@ def execute_ffmpeg_clip(
     on_progress: ProgressCallback | None = None,
 ) -> ClipExecResult:
     """Execute FFmpeg clip safely with GPU->CPU fallback, cancellation, and verification."""
-    ffmpeg_bin = shutil.which("ffmpeg")
+    ffmpeg_bin = _resolve_ffmpeg_binary()
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg binary not found in PATH")
 
@@ -485,13 +499,11 @@ def execute_ffmpeg_clip(
         )
 
     primary_encoder = resolve_video_encoder(ffmpeg_bin, video_codec, allow_gpu=True)
-    if "nvenc" in primary_encoder:
+    if primary_encoder.endswith(("_nvenc", "_videotoolbox")):
         cpu_encoder = resolve_video_encoder(ffmpeg_bin, video_codec, allow_gpu=False)
-        attempts: list[tuple[bool, bool, str]] = [
-            (True, True, f"{primary_encoder} (cuda)"),
-            (True, False, primary_encoder),
-            (False, False, cpu_encoder),
-        ]
+        attempts = [(True, False, primary_encoder), (False, False, cpu_encoder)]
+        if primary_encoder.endswith("_nvenc"):
+            attempts.insert(0, (True, True, f"{primary_encoder} (cuda)"))
         last_exc: Exception | None = None
         for allow_gpu, use_cuda, label in attempts:
             try:

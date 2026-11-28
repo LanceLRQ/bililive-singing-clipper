@@ -13,6 +13,8 @@ from app.services.project_service import probe_source_file
 from app.services.recording_parser import CompiledRecordingRules
 from app.services.settings_service import (
     get_app_settings,
+    get_effective_export_roots,
+    get_effective_recording_roots,
     get_validated_export_dir,
     get_validated_recording_dir,
 )
@@ -38,7 +40,7 @@ def browse_recordings(
     return list_directory_entries(
         db=db,
         base_dir=rec_dir,
-        allowed_roots=settings.recording_roots,
+        allowed_roots=get_effective_recording_roots(db, settings, rec_dir),
         kind="recordings",
         relative_dir=path,
         only_supported=only_supported,
@@ -68,7 +70,7 @@ def browse_exports(
     return list_directory_entries(
         db=db,
         base_dir=exp_dir,
-        allowed_roots=settings.export_roots,
+        allowed_roots=get_effective_export_roots(db, settings, exp_dir),
         kind="exports",
         relative_dir=path,
         only_supported=only_supported,
@@ -92,7 +94,7 @@ def probe_recording_file(
         sf = probe_source_file(
             db,
             rec_dir,
-            settings.recording_roots,
+            get_effective_recording_roots(db, settings, rec_dir),
             payload.relative_path,
             compute_hash=payload.compute_hash,
         )

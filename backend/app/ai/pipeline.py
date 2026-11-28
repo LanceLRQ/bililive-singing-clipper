@@ -1,4 +1,5 @@
 import array
+import logging
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -7,9 +8,11 @@ from pathlib import Path
 from app.ai.adapters.ast_audioset import AstAudioSetAdapter
 from app.ai.adapters.smad import SmadAdapter
 from app.ai.postprocess import fuse_predictions, merge_window_predictions
-from app.ai.types import DetectionSegmentDraft, WindowPrediction
+from app.ai.types import DetectionSegmentDraft, ModelUnavailableError, WindowPrediction
 from app.services.media_probe import probe_video_metadata
 from app.services.waveform import extract_audio_chunk_pcm
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CHUNK_SEC = 300  # 5 minutes per streaming chunk
 
@@ -34,11 +37,14 @@ def resolve_device(preference: str = "auto") -> str:
         return "cpu"
     try:
         import torch
-
-        if torch.cuda.is_available():
-            return "cuda"
-    except ImportError:
+    except (ImportError, OSError):
         return "cpu"
+    if pref in ("auto", "cuda") and torch.cuda.is_available():
+        return "cuda"
+    if pref in ("auto", "mps"):
+        mps = getattr(getattr(torch, "backends", None), "mps", None)
+        if mps and mps.is_available():
+            return "mps"
     return "cpu"
 
 
@@ -146,40 +152,53 @@ def run_chunked_analysis(
         _window_from_dict(w) for w in (cp.get("ast_windows") or [])
     ]
 
+    def infer_chunk(samples: list[float], offset_ms: int, device: str):
+        smad = smad_adapter.predict_pcm(samples, offset_ms, sample_rate=16000, device=device)
+        ast = []
+        if use_ast and ast_adapter is not None:
+            if model_profile == "smad_plus_ast_full":
+                ast = ast_adapter.predict_pcm(samples, offset_ms, sample_rate=16000, device=device)
+            else:
+                review = [(w.start_ms, w.end_ms) for w in smad if _needs_ast_review(w)]
+                if review:
+                    ast = ast_adapter.predict_pcm(
+                        samples,
+                        offset_ms,
+                        sample_rate=16000,
+                        device=device,
+                        target_ranges_ms=review,
+                    )
+        return smad, ast
+
     for idx in range(completed_chunks, total_chunks):
         if is_cancelled and is_cancelled():
             raise AnalysisCancelledError("Analysis cancelled by user")
 
         start_sec, dur_sec = chunks[idx]
         offset_ms = int(round(start_sec * 1000))
-        pcm_bytes = pcm_extractor(video_path, start_sec, dur_sec, sample_rate=16000)
+        try:
+            pcm_bytes = pcm_extractor(video_path, start_sec, dur_sec, sample_rate=16000)
+        except RuntimeError:
+            if is_cancelled and is_cancelled():
+                raise AnalysisCancelledError("Analysis cancelled by user") from None
+            raise
         samples = _decode_f32_pcm_bytes(pcm_bytes)
-
         if samples:
-            chunk_smad = smad_adapter.predict_pcm(
-                samples, offset_ms, sample_rate=16000, device=device_used
-            )
+            while True:
+                try:
+                    chunk_smad, chunk_ast = infer_chunk(samples, offset_ms, device_used)
+                    break
+                except (AnalysisCancelledError, ModelUnavailableError):
+                    raise
+                except RuntimeError as exc:
+                    if device_used != "mps":
+                        raise
+                    if is_cancelled and is_cancelled():
+                        raise AnalysisCancelledError("Analysis cancelled by user") from None
+                    logger.warning("第 %d 个分块 MPS 推理失败，切换到 CPU 重试：%s", idx + 1, exc)
+                    device_used = "cpu"
             smad_windows.extend(chunk_smad)
-
-            if use_ast and ast_adapter is not None:
-                if model_profile == "smad_plus_ast_full":
-                    chunk_ast = ast_adapter.predict_pcm(
-                        samples, offset_ms, sample_rate=16000, device=device_used
-                    )
-                    ast_windows.extend(chunk_ast)
-                else:
-                    review_ranges = [
-                        (w.start_ms, w.end_ms) for w in chunk_smad if _needs_ast_review(w)
-                    ]
-                    if review_ranges:
-                        chunk_ast = ast_adapter.predict_pcm(
-                            samples,
-                            offset_ms,
-                            sample_rate=16000,
-                            device=device_used,
-                            target_ranges_ms=review_ranges,
-                        )
-                        ast_windows.extend(chunk_ast)
+            ast_windows.extend(chunk_ast)
 
         new_cp = {
             "completed_chunks": idx + 1,

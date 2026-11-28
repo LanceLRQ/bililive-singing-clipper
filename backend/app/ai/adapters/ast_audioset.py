@@ -89,12 +89,12 @@ class AstAudioSetAdapter:
         cache_dir = str(self.model_cache_dir / "huggingface")
         Path(cache_dir).mkdir(parents=True, exist_ok=True)
 
+        dtype = torch.float16 if device.startswith("cuda") else torch.float32
         if self._feature_extractor is None or self._model is None:
             self._feature_extractor = ASTFeatureExtractor.from_pretrained(
                 self.model_id,
                 cache_dir=cache_dir,
             )
-            dtype = torch.float16 if device.startswith("cuda") else torch.float32
             self._model = ASTForAudioClassification.from_pretrained(
                 self.model_id,
                 cache_dir=cache_dir,
@@ -103,7 +103,7 @@ class AstAudioSetAdapter:
             self._loaded_device = None
 
         if self._loaded_device != device:
-            self._model = self._model.to(device)
+            self._model = self._model.to(device=device, dtype=dtype)
             self._loaded_device = device
 
         return np, torch, self._feature_extractor, self._model
@@ -215,5 +215,9 @@ class AstAudioSetAdapter:
 
         if device.startswith("cuda") and torch.cuda.is_available():
             torch.cuda.empty_cache()
+        elif device == "mps":
+            empty_cache = getattr(getattr(torch, "mps", None), "empty_cache", None)
+            if empty_cache:
+                empty_cache()
 
         return results

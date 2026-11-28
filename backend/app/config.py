@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -12,6 +13,13 @@ class Settings(BaseSettings):
     app_name: str = "bililive-singing-clipper"
     database_url: str = "sqlite:///./bililive_clipper_dev.db"
     redis_url: str = "redis://localhost:6379/0"
+
+    desktop_mode: bool = False
+    task_executor: Literal["celery", "local"] = "celery"
+    desktop_auth_token: str = ""
+    allow_any_local_dirs: bool = False
+    ffmpeg_path: str = ""
+    ffprobe_path: str = ""
 
     secret_key: str = "dev-only-change-before-production"
     jwt_algorithm: str = "HS256"
@@ -34,6 +42,10 @@ class Settings(BaseSettings):
     hf_endpoint: str = "https://hf-mirror.com"
     auto_clip_min_duration_sec: int = 120
     auto_clip_max_duration_sec: int = 300
+
+    @property
+    def effective_redis_url(self) -> str | None:
+        return None if self.task_executor == "local" else self.redis_url.strip() or None
 
     @property
     def recording_roots(self) -> list[Path]:

@@ -61,7 +61,10 @@ class SmadAdapter:
             self._loaded_device = None
 
         if self._loaded_device != device:
-            self._model = self._model.to(device)
+            if device == "mps":
+                self._model = self._model.to(device=device, dtype=torch.float32)
+            else:
+                self._model = self._model.to(device)
             self._loaded_device = device
 
         return np, torch, self._feature_extractor, self._model
@@ -152,5 +155,9 @@ class SmadAdapter:
 
         if device.startswith("cuda") and torch.cuda.is_available():
             torch.cuda.empty_cache()
+        elif device == "mps":
+            empty_cache = getattr(getattr(torch, "mps", None), "empty_cache", None)
+            if empty_cache:
+                empty_cache()
 
         return results

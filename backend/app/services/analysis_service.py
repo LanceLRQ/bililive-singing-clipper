@@ -27,8 +27,13 @@ from app.schemas import (
     DetectionSegmentOut,
 )
 from app.security.path_guard import resolve_subpath
+from app.services.local_runner import get_local_runner, is_shutting_down
 from app.services.media_probe import compute_sampled_hash, publish_ai_worker_telemetry
-from app.services.settings_service import get_app_settings, get_validated_recording_dir
+from app.services.settings_service import (
+    get_app_settings,
+    get_effective_recording_roots,
+    get_validated_recording_dir,
+)
 
 
 def to_analysis_run_out(run: AnalysisRun) -> AnalysisRunOut:
@@ -180,7 +185,8 @@ def execute_analysis_run(
 
     rec_dir = get_validated_recording_dir(db, settings)
     resolved_path, _ = resolve_subpath(
-        rec_dir, sf.relative_path, settings.recording_roots, must_exist=True, require_file=True
+        rec_dir, sf.relative_path, get_effective_recording_roots(db, settings, rec_dir),
+        must_exist=True, require_file=True,
     )
 
     if not sf.sampled_hash:
@@ -213,7 +219,7 @@ def execute_analysis_run(
 
     def _on_chunk_progress(completed: int, total: int, checkpoint_data: dict) -> None:
         db.refresh(run)
-        if run.status == "cancelled":
+        if run.status == "cancelled" or is_shutting_down():
             raise AnalysisCancelledError("Analysis cancelled")
         run.current_chunk = completed
         run.total_chunks = total
@@ -223,10 +229,10 @@ def execute_analysis_run(
 
     def _is_cancelled() -> bool:
         db.refresh(run)
-        return run.status == "cancelled"
+        return run.status == "cancelled" or is_shutting_down()
 
     try:
-        publish_ai_worker_telemetry(settings.redis_url)
+        publish_ai_worker_telemetry(settings.effective_redis_url)
         kwargs: dict = {
             "duration_ms": sf.duration_ms,
             "model_profile": run.model_profile,
@@ -245,7 +251,7 @@ def execute_analysis_run(
         try:
             result = run_chunked_analysis(resolved_path, **kwargs)
         finally:
-            publish_ai_worker_telemetry(settings.redis_url)
+            publish_ai_worker_telemetry(settings.effective_redis_url)
     except AnalysisCancelledError:
         run.status = "cancelled"
         run.finished_at = datetime.now(UTC)
@@ -379,7 +385,8 @@ def start_project_analysis(
 
     rec_dir = get_validated_recording_dir(db, settings)
     resolved_path, _ = resolve_subpath(
-        rec_dir, sf.relative_path, settings.recording_roots, must_exist=True, require_file=True
+        rec_dir, sf.relative_path, get_effective_recording_roots(db, settings, rec_dir),
+        must_exist=True, require_file=True,
     )
 
     in_flight = db.scalar(
@@ -454,17 +461,22 @@ def start_project_analysis(
         )
         return run, False, f"已完成 AI 识别（v{run.version}）"
 
-    from app.workers.tasks import run_ai_analysis_task
+    if settings.task_executor == "local":
+        task_id = get_local_runner().submit_analysis(run.id)
+        queue = "本地异步队列"
+    else:
+        from app.workers.tasks import run_ai_analysis_task
 
-    async_res = run_ai_analysis_task.delay(run.id)
+        task_id = run_ai_analysis_task.delay(run.id).id
+        queue = "AI Worker"
     db.add(
         TaskLog(
             task_type="analysis",
-            celery_task_id=async_res.id,
+            celery_task_id=task_id,
             project_id=project.id,
             analysis_run_id=run.id,
             level="info",
-            message=f"识别任务 v{run.version} 已入队 AI Worker",
+            message=f"识别任务 v{run.version} 已入队 {queue}",
         )
     )
     db.commit()
