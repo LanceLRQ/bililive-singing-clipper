@@ -84,3 +84,50 @@ export const PROJECT_STATUS_META: Record<
     badgeClass: "bg-rose-950/90 text-rose-200 border-rose-700/80",
   },
 };
+
+export const SEGMENT_LABEL_META: Record<
+  string,
+  { label: string; color: string; badgeClass: string }
+> = {
+  singing: {
+    label: "唱歌",
+    color: "#f59e0b",
+    badgeClass: "bg-amber-500/20 text-amber-300 border-amber-500/40",
+  },
+  singing_acapella: {
+    label: "清唱",
+    color: "#14b8a6",
+    badgeClass: "bg-teal-500/20 text-teal-300 border-teal-500/40",
+  },
+  speech: {
+    label: "说话",
+    color: "#64748b",
+    badgeClass: "bg-slate-700/40 text-slate-300 border-slate-600/60",
+  },
+  instrumental: {
+    label: "伴奏",
+    color: "#6366f1",
+    badgeClass: "bg-indigo-500/20 text-indigo-300 border-indigo-500/40",
+  },
+  unknown: {
+    label: "待复核",
+    color: "#eab308",
+    badgeClass: "bg-yellow-500/20 text-yellow-200 border-yellow-500/40",
+  },
+};
+
+export function parseTimestampInput(raw: string): number | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+  if (/^\d+(\.\d+)?$/.test(cleaned)) {
+    return Number(cleaned);
+  }
+  const parts = cleaned.split(":");
+  if (parts.length < 2 || parts.length > 3) return null;
+  const nums = parts.map(Number);
+  if (nums.some((n) => Number.isNaN(n) || n < 0)) return null;
+  if (nums.length === 2) {
+    return nums[0] * 60 + nums[1];
+  }
+  return nums[0] * 3600 + nums[1] * 60 + nums[2];
+}

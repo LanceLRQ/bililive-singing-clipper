@@ -18,6 +18,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+ai = [
+    "huggingface-hub>=0.26.0",
+    "numpy>=1.26.0",
+    "scipy>=1.14.0",
+    "transformers>=4.46.0",
+]
 dev = [
     "httpx>=0.28.0",
     "pytest>=8.3.0",

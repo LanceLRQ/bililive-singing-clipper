@@ -86,6 +86,28 @@ export function FileBrowserPage() {
     },
   });
 
+  const batchAnalyzeMutation = useMutation({
+    mutationFn: async (paths: string[]) => {
+      const created = await api.createProjectsBatch(paths);
+      const ids = created.projects.map((p) => p.id);
+      const analyzed = await api.analyzeBatch(ids, false);
+      return { created, analyzed };
+    },
+    onSuccess: ({ created, analyzed }) => {
+      queryClient.invalidateQueries({ queryKey: ["files", "recordings"] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      setSelectedPaths([]);
+      const queued = analyzed.filter((a) => !a.reused_cache).length;
+      const cached = analyzed.filter((a) => a.reused_cache).length;
+      setBanner(
+        `已为 ${created.projects.length} 个视频安排识别：新入队 ${queued} 个，复用缓存 ${cached} 个（绝不自动导出）。`
+      );
+    },
+    onError: (err) => {
+      setBanner(err instanceof ApiError ? err.message : "提交分析队列失败");
+    },
+  });
+
   const probeMutation = useMutation({
     mutationFn: (relPath: string) => api.probeFile(relPath, true),
     onSuccess: (sf) => {
@@ -147,10 +169,18 @@ export function FileBrowserPage() {
             type="button"
             onClick={() => createBatchMutation.mutate(selectedPaths)}
             disabled={selectedPaths.length === 0 || createBatchMutation.isPending}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#2c3347] bg-[#161b26] px-3 py-1.5 text-xs text-slate-200 hover:bg-[#1f2636] disabled:opacity-40"
+          >
+            打开 / 创建项目 ({selectedPaths.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => batchAnalyzeMutation.mutate(selectedPaths)}
+            disabled={selectedPaths.length === 0 || batchAnalyzeMutation.isPending}
             className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-3 py-1.5 text-xs font-medium text-slate-950 hover:bg-amber-400 disabled:opacity-40"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            打开 / 创建项目 ({selectedPaths.length})
+            排队 AI 识别 ({selectedPaths.length})
           </button>
         </div>
       </div>

@@ -89,3 +89,21 @@ def generate_waveform_task(self, project_id: int) -> dict:
         raise
     finally:
         session.close()
+
+
+@celery_app.task(bind=True, name="app.workers.tasks.run_ai_analysis_task")
+def run_ai_analysis_task(self, analysis_run_id: int) -> dict:
+    """Background task to run chunked AI singing voice detection."""
+    from app.services.analysis_service import execute_analysis_run
+
+    settings = get_settings()
+    session = get_session_factory()()
+    try:
+        run = execute_analysis_run(session, settings, analysis_run_id)
+        return {
+            "analysis_run_id": run.id,
+            "status": run.status,
+            "device_used": run.device_used,
+        }
+    finally:
+        session.close()

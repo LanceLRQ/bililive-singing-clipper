@@ -1,13 +1,18 @@
 import type {
+  AnalysisCompareResponse,
+  AnalysisRun,
   BatchProjectResponse,
   DashboardSummary,
+  DetectionSegment,
   DirectoryBrowseResponse,
   FileBrowserResponse,
   ProjectDetail,
   ProjectListResponse,
   SettingsData,
   SourceFile,
+  StartAnalysisResponse,
   SystemStatus,
+  TaskLogItem,
   User,
   ValidateDirResponse,
   WaveformData,
@@ -173,5 +178,56 @@ export const api = {
     return request<WaveformData>(`/api/projects/${projectId}/waveform?sync=${sync}`, {
       method: "POST",
     });
+  },
+  analyzeProject(
+    projectId: number,
+    payload: {
+      force_reanalyze?: boolean;
+      model_profile?: string;
+      device_preference?: string;
+    } = {}
+  ) {
+    return request<StartAnalysisResponse>(`/api/projects/${projectId}/analyze`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  analyzeBatch(project_ids: number[], force_reanalyze = false) {
+    return request<StartAnalysisResponse[]>("/api/projects/analyze-batch", {
+      method: "POST",
+      body: JSON.stringify({ project_ids, force_reanalyze }),
+    });
+  },
+  listAnalysisRuns(projectId: number) {
+    return request<AnalysisRun[]>(`/api/projects/${projectId}/analysis-runs`);
+  },
+  getRunSegments(projectId: number, runId: number) {
+    return request<DetectionSegment[]>(
+      `/api/projects/${projectId}/analysis-runs/${runId}/segments`
+    );
+  },
+  compareAnalysisRuns(projectId: number, baseRunId: number, targetRunId: number) {
+    const qs = new URLSearchParams({
+      base_run_id: String(baseRunId),
+      target_run_id: String(targetRunId),
+    });
+    return request<AnalysisCompareResponse>(
+      `/api/projects/${projectId}/analysis-runs/compare?${qs.toString()}`
+    );
+  },
+  restoreEditsFromRun(projectId: number, runId: number) {
+    return request<{ restored_count: number }>(
+      `/api/projects/${projectId}/analysis-runs/${runId}/restore-edits`,
+      { method: "POST" }
+    );
+  },
+  cancelAnalysisRun(projectId: number, runId: number) {
+    return request<{ status: string }>(
+      `/api/projects/${projectId}/analysis-runs/${runId}/cancel`,
+      { method: "POST" }
+    );
+  },
+  getTaskLogs(projectId: number) {
+    return request<TaskLogItem[]>(`/api/projects/${projectId}/task-logs`);
   },
 };

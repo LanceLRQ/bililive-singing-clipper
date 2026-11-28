@@ -133,6 +133,9 @@ export interface AnalysisRun {
   device_used: string | null;
   status: string;
   progress: number;
+  current_chunk: number;
+  total_chunks: number;
+  summary_json: Record<string, number> | null;
   error_message: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -221,4 +224,40 @@ export interface WaveformData {
   sample_count: number;
   duration_ms: number;
   peaks: number[];
+}
+
+export interface StartAnalysisResponse {
+  project_id: number;
+  run: AnalysisRun;
+  reused_cache: boolean;
+  message: string;
+}
+
+export interface AnalysisCompareSummary {
+  run_id: number;
+  version: number;
+  model_profile: string;
+  singing_count: number;
+  acapella_count: number;
+  unknown_review_count: number;
+  singing_duration_ms: number;
+  created_at: string;
+}
+
+export interface AnalysisCompareResponse {
+  base: AnalysisCompareSummary;
+  target: AnalysisCompareSummary;
+  base_segments: DetectionSegment[];
+  target_segments: DetectionSegment[];
+  delta_singing_count: number;
+  delta_singing_duration_ms: number;
+}
+
+export interface TaskLogItem {
+  id: number;
+  task_type: string;
+  celery_task_id: string | null;
+  level: string;
+  message: string;
+  created_at: string;
 }

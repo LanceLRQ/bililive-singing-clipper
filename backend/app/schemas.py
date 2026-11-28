@@ -184,6 +184,9 @@ class AnalysisRunOut(BaseModel):
     device_used: str | None
     status: str
     progress: float
+    current_chunk: int = 0
+    total_chunks: int = 0
+    summary_json: dict | None = None
     error_message: str | None
     started_at: datetime | None
     finished_at: datetime | None
@@ -263,4 +266,54 @@ class WaveformResponse(BaseModel):
     sample_count: int
     duration_ms: int
     peaks: list[float]
+
+
+class StartAnalysisRequest(BaseModel):
+    force_reanalyze: bool = False
+    model_profile: Literal[
+        "smad_plus_ast_selective", "smad_only", "smad_plus_ast_full"
+    ] | None = None
+    device_preference: Literal["auto", "cuda", "cpu"] | None = None
+
+
+class BatchAnalyzeRequest(BaseModel):
+    project_ids: list[int] = Field(min_length=1, max_length=100)
+    force_reanalyze: bool = False
+
+
+class StartAnalysisResponse(BaseModel):
+    project_id: int
+    run: AnalysisRunOut
+    reused_cache: bool
+    message: str
+
+
+class AnalysisCompareSummary(BaseModel):
+    run_id: int
+    version: int
+    model_profile: str
+    singing_count: int
+    acapella_count: int
+    unknown_review_count: int
+    singing_duration_ms: int
+    created_at: datetime
+
+
+class AnalysisCompareResponse(BaseModel):
+    base: AnalysisCompareSummary
+    target: AnalysisCompareSummary
+    base_segments: list[DetectionSegmentOut]
+    target_segments: list[DetectionSegmentOut]
+    delta_singing_count: int
+    delta_singing_duration_ms: int
+
+
+class TaskLogOut(BaseModel):
+    id: int
+    task_type: str
+    celery_task_id: str | None
+    level: str
+    message: str
+    created_at: datetime
+
 

@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Pause, Play, RotateCcw, RotateCw } from "lucide-react";
 import mpegts from "mpegts.js";
-import { formatDuration } from "@/lib/format";
+import { formatDuration, parseTimestampInput } from "@/lib/format";
 
 interface VideoPlayerProps {
   streamUrl: string;
@@ -12,22 +12,6 @@ interface VideoPlayerProps {
   onTimeUpdate?: (seconds: number) => void;
   onDurationChange?: (seconds: number) => void;
   onPlayStateChange?: (playing: boolean) => void;
-}
-
-export function parseTimestampInput(raw: string): number | null {
-  const cleaned = raw.trim();
-  if (!cleaned) return null;
-  if (/^\d+(\.\d+)?$/.test(cleaned)) {
-    return Number(cleaned);
-  }
-  const parts = cleaned.split(":");
-  if (parts.length < 2 || parts.length > 3) return null;
-  const nums = parts.map(Number);
-  if (nums.some((n) => Number.isNaN(n) || n < 0)) return null;
-  if (nums.length === 2) {
-    return nums[0] * 60 + nums[1];
-  }
-  return nums[0] * 3600 + nums[1] * 60 + nums[2];
 }
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];

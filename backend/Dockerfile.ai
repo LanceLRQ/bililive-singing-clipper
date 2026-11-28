@@ -11,7 +11,7 @@ RUN apt-get update && \
 WORKDIR /app
 
 COPY pyproject.toml ./
-RUN pip install --upgrade pip && pip install .
+RUN pip install --upgrade pip && pip install ".[ai]"
 
 COPY alembic.ini ./
 COPY alembic ./alembic
