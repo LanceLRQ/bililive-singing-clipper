@@ -20,4 +20,5 @@ __pycache__/
 .ruff_cache/
 node_modules/
 frontend/dist/
+data/
 .DS_Store

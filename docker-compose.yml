@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-clipper_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-bililive_clipper}
     volumes:
-      - pg_data:/var/lib/postgresql/data
+      - ${HOST_DATA_DIR:-./data}/postgres:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-clipper} -d ${POSTGRES_DB:-bililive_clipper}"]
       interval: 10s
@@ -19,7 +19,7 @@ services:
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
-      - redis_data:/data
+      - ${HOST_DATA_DIR:-./data}/redis:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -53,11 +53,13 @@ services:
       AI_DEVICE: ${AI_DEVICE:-auto}
       AI_MODEL_PROFILE: ${AI_MODEL_PROFILE:-smad_plus_ast_selective}
       HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+      AUTO_CLIP_MIN_DURATION_SEC: ${AUTO_CLIP_MIN_DURATION_SEC:-120}
+      AUTO_CLIP_MAX_DURATION_SEC: ${AUTO_CLIP_MAX_DURATION_SEC:-300}
     volumes:
       - ${HOST_RECORDING_DIR:-./sample_data/recordings}:/data/recordings:ro
       - ${HOST_EXPORT_DIR:-./sample_data/exports}:/data/exports:rw
-      - app_cache:/data/cache
-      - model_cache:/models
+      - ${HOST_DATA_DIR:-./data}/cache:/data/cache
+      - ${HOST_DATA_DIR:-./data}/models:/models
     command: >
       sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
     healthcheck:
@@ -88,7 +90,7 @@ services:
     volumes:
       - ${HOST_RECORDING_DIR:-./sample_data/recordings}:/data/recordings:ro
       - ${HOST_EXPORT_DIR:-./sample_data/exports}:/data/exports:rw
-      - app_cache:/data/cache
+      - ${HOST_DATA_DIR:-./data}/cache:/data/cache
     command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "media", "-c", "2", "--loglevel=info"]
 
   ai-worker:
@@ -115,10 +117,12 @@ services:
       HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
       AI_DEVICE: ${AI_DEVICE:-auto}
       AI_MODEL_PROFILE: ${AI_MODEL_PROFILE:-smad_plus_ast_selective}
+      AUTO_CLIP_MIN_DURATION_SEC: ${AUTO_CLIP_MIN_DURATION_SEC:-120}
+      AUTO_CLIP_MAX_DURATION_SEC: ${AUTO_CLIP_MAX_DURATION_SEC:-300}
     volumes:
       - ${HOST_RECORDING_DIR:-./sample_data/recordings}:/data/recordings:ro
-      - app_cache:/data/cache
-      - model_cache:/models
+      - ${HOST_DATA_DIR:-./data}/cache:/data/cache
+      - ${HOST_DATA_DIR:-./data}/models:/models
     command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "ai", "-c", "1", "--loglevel=info"]
 
   web:
@@ -131,9 +135,3 @@ services:
         condition: service_healthy
     ports:
       - "${APP_PORT:-8090}:80"
-
-volumes:
-  pg_data:
-  redis_data:
-  app_cache:
-  model_cache:
