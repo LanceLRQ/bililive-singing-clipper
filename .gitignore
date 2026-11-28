@@ -1,0 +1,21 @@
+# >>> vibesop (托管区块：项目治理)
+# 过程文档只留在本机
+docs/_internal/
+# 个人 AI 助手文件
+CLAUDE.local.md
+.claude/
+# 本地代码图谱索引
+.codegraph/
+# <<< vibesop
+
+# Local environment & caches
+.env
+.env.local
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+node_modules/
+frontend/dist/
+.DS_Store
