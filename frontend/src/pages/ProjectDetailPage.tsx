@@ -6,6 +6,7 @@ import {
   GitCompare,
   RefreshCw,
   RotateCcw,
+  Scissors,
   Sparkles,
   Square,
   Terminal,
@@ -14,6 +15,7 @@ import {
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { AnalysisCompareModal } from "@/components/AnalysisCompareModal";
+import { ExportConfirmModal } from "@/components/ExportConfirmModal";
 import { ReviewToolbar } from "@/components/ReviewToolbar";
 import { SegmentListTable } from "@/components/SegmentListTable";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -39,6 +41,7 @@ export function ProjectDetailPage() {
   const [previewStopMs, setPreviewStopMs] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showReanalyzeConfirm, setShowReanalyzeConfirm] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
   const [compareIds, setCompareIds] = useState<{ base: number; target: number } | null>(null);
 
   const {
@@ -372,6 +375,21 @@ export function ProjectDetailPage() {
 
           <button
             type="button"
+            disabled={editItems.filter((i) => !i.is_false_positive).length === 0}
+            onClick={async () => {
+              if (dirty) {
+                await saveSegmentsMutation.mutateAsync();
+              }
+              setShowExportModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded bg-emerald-500 px-3 py-1.5 font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+          >
+            <Scissors className="h-3.5 w-3.5" />
+            确认并导出
+          </button>
+
+          <button
+            type="button"
             onClick={() => probeMutation.mutate(source_file.relative_path)}
             disabled={probeMutation.isPending}
             className="inline-flex items-center gap-1.5 rounded border border-[#2a3145] bg-[#161b26] px-3 py-1.5 text-slate-200 hover:bg-[#1f2636]"
@@ -576,6 +594,19 @@ export function ProjectDetailPage() {
           baseRunId={compareIds.base}
           targetRunId={compareIds.target}
           onClose={() => setCompareIds(null)}
+        />
+      )}
+
+      {showExportModal && (
+        <ExportConfirmModal
+          projectId={id}
+          onClose={() => setShowExportModal(false)}
+          onExportStarted={(jobId) => {
+            setShowExportModal(false);
+            setNotice(`导出任务 #${jobId} 已提交至 FFmpeg Worker。`);
+            queryClient.invalidateQueries({ queryKey: ["project", id] });
+            queryClient.invalidateQueries({ queryKey: ["project", id, "task-logs"] });
+          }}
         />
       )}
     </div>

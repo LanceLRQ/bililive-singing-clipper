@@ -169,6 +169,7 @@ export interface EditSegment {
 
 export interface ExportJob {
   id: number;
+  project_id: number;
   confirmed_by_user: boolean;
   output_subfolder: string;
   export_mode: string;
@@ -285,4 +286,59 @@ export interface ProjectSegmentsResponse {
   project_status: string;
   detection_segments: DetectionSegment[];
   edit_segments: EditSegmentView[];
+}
+
+export interface ExportPreviewRequest {
+  segment_ids?: number[];
+  export_mode: "encode" | "copy" | "audio_only";
+  video_codec: string;
+  audio_codec: string;
+  crf: number;
+  conflict_policy?: "rename" | "overwrite" | "skip";
+  output_subfolder?: string;
+}
+
+export interface ExportPreviewItem {
+  edit_segment_id: number;
+  title: string;
+  start_ms: number;
+  end_ms: number;
+  duration_ms: number;
+  relative_output_path: string;
+  conflict_exists: boolean;
+}
+
+export interface ExportPreviewResponse {
+  project_id: number;
+  output_subfolder: string;
+  export_mode: string;
+  video_codec: string;
+  audio_codec: string;
+  conflict_policy: string;
+  keyframe_warning: string | null;
+  items: ExportPreviewItem[];
+}
+
+export interface CreateExportRequest extends ExportPreviewRequest {
+  confirmed_by_user: boolean;
+}
+
+export interface ExportFileItem {
+  id: number;
+  edit_segment_id: number | null;
+  relative_output_path: string;
+  file_size: number | null;
+  duration_ms: number | null;
+  status: string;
+  verified_ok: boolean;
+  error_message: string | null;
+}
+
+export interface ExportJobDetail extends ExportJob {
+  project_title: string;
+  crf: number | null;
+  conflict_policy: string;
+  error_message: string | null;
+  started_at: string | null;
+  files: ExportFileItem[];
 }

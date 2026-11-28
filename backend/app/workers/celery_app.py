@@ -23,5 +23,6 @@ celery_app.conf.update(
         "app.workers.tasks.probe_source_file_task": {"queue": "media"},
         "app.workers.tasks.generate_waveform_task": {"queue": "media"},
         "app.workers.tasks.run_ai_analysis_task": {"queue": "ai"},
+        "app.workers.tasks.run_export_job_task": {"queue": "media"},
     },
 )

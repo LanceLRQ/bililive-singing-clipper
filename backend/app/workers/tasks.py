@@ -107,3 +107,22 @@ def run_ai_analysis_task(self, analysis_run_id: int) -> dict:
         }
     finally:
         session.close()
+
+
+@celery_app.task(bind=True, name="app.workers.tasks.run_export_job_task")
+def run_export_job_task(self, export_job_id: int) -> dict:
+    """Background task to run user-confirmed FFmpeg batch exports."""
+    from app.services.export_service import execute_export_job
+
+    settings = get_settings()
+    session = get_session_factory()()
+    try:
+        job = execute_export_job(session, settings, export_job_id)
+        return {
+            "export_job_id": job.id,
+            "status": job.status,
+            "completed_items": job.completed_items,
+            "failed_items": job.failed_items,
+        }
+    finally:
+        session.close()

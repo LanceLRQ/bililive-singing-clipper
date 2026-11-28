@@ -357,6 +357,7 @@ def get_project_detail(db: Session, project_id: int) -> ProjectDetailOut | None:
         export_jobs=[
             ExportJobOut(
                 id=j.id,
+                project_id=j.project_id,
                 confirmed_by_user=j.confirmed_by_user,
                 output_subfolder=j.output_subfolder,
                 export_mode=j.export_mode,

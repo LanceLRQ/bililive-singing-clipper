@@ -20,7 +20,9 @@ dependencies = [
 [project.optional-dependencies]
 ai = [
     "huggingface-hub>=0.26.0",
+    "librosa>=0.10.2",
     "numpy>=1.26.0",
+    "safetensors>=0.4.5",
     "scipy>=1.14.0",
     "transformers>=4.46.0",
 ]

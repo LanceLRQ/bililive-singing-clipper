@@ -220,6 +220,7 @@ class EditSegmentOut(BaseModel):
 
 class ExportJobOut(BaseModel):
     id: int
+    project_id: int
     confirmed_by_user: bool
     output_subfolder: str
     export_mode: str
@@ -353,6 +354,62 @@ class ProjectSegmentsResponse(BaseModel):
     project_status: str
     detection_segments: list[DetectionSegmentOut]
     edit_segments: list[EditSegmentViewOut]
+
+
+class ExportPreviewRequest(BaseModel):
+    segment_ids: list[int] | None = None
+    export_mode: Literal["encode", "copy", "audio_only"] = "encode"
+    video_codec: str = "h264"
+    audio_codec: str = "aac"
+    crf: int = Field(default=20, ge=10, le=40)
+    conflict_policy: Literal["rename", "overwrite", "skip"] | None = None
+    output_subfolder: str | None = Field(default=None, max_length=128)
+
+
+class ExportPreviewItem(BaseModel):
+    edit_segment_id: int
+    title: str
+    start_ms: int
+    end_ms: int
+    duration_ms: int
+    relative_output_path: str
+    conflict_exists: bool
+
+
+class ExportPreviewResponse(BaseModel):
+    project_id: int
+    output_subfolder: str
+    export_mode: str
+    video_codec: str
+    audio_codec: str
+    conflict_policy: str
+    keyframe_warning: str | None = None
+    items: list[ExportPreviewItem]
+
+
+class CreateExportRequest(ExportPreviewRequest):
+    confirmed_by_user: bool = False
+
+
+class ExportFileOut(BaseModel):
+    id: int
+    edit_segment_id: int | None
+    relative_output_path: str
+    file_size: int | None
+    duration_ms: int | None
+    status: str
+    verified_ok: bool
+    error_message: str | None
+
+
+class ExportJobDetailOut(ExportJobOut):
+    project_title: str
+    crf: int | None
+    conflict_policy: str
+    error_message: str | None
+    started_at: datetime | None
+    files: list[ExportFileOut] = Field(default_factory=list)
+
 
 
 

@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import inspect
 
-from app.api import analysis, auth, files, media, projects, segments, system
+from app.api import analysis, auth, exports, files, media, projects, segments, system
 from app.api import settings as settings_router
 from app.config import get_settings
 from app.db.session import get_engine, get_session_factory
@@ -53,6 +53,7 @@ def create_app() -> FastAPI:
     application.include_router(media.router)
     application.include_router(analysis.router)
     application.include_router(segments.router)
+    application.include_router(exports.router)
     return application
 
 

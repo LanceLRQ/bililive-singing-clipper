@@ -2,10 +2,14 @@ import type {
   AnalysisCompareResponse,
   AnalysisRun,
   BatchProjectResponse,
+  CreateExportRequest,
   DashboardSummary,
   DetectionSegment,
   DirectoryBrowseResponse,
   EditSegmentInput,
+  ExportJobDetail,
+  ExportPreviewRequest,
+  ExportPreviewResponse,
   FileBrowserResponse,
   ProjectDetail,
   ProjectListResponse,
@@ -245,5 +249,27 @@ export const api = {
     return request<ProjectSegmentsResponse>(`/api/projects/${projectId}/confirm-review`, {
       method: "POST",
     });
+  },
+  previewExport(projectId: number, payload: ExportPreviewRequest) {
+    return request<ExportPreviewResponse>(`/api/projects/${projectId}/exports/preview`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  createExportJob(projectId: number, payload: CreateExportRequest) {
+    return request<ExportJobDetail>(`/api/projects/${projectId}/exports`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  listExportJobs(projectId?: number) {
+    const qs = projectId ? `?project_id=${projectId}` : "";
+    return request<ExportJobDetail[]>(`/api/exports/jobs${qs}`);
+  },
+  retryExportJob(jobId: number) {
+    return request<ExportJobDetail>(`/api/exports/jobs/${jobId}/retry`, { method: "POST" });
+  },
+  cancelExportJob(jobId: number) {
+    return request<ExportJobDetail>(`/api/exports/jobs/${jobId}/cancel`, { method: "POST" });
   },
 };
