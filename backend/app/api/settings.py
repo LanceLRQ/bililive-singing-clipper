@@ -12,6 +12,8 @@ from app.schemas import (
     DirectoryBrowseResponse,
     DirectorySettingsPayload,
     SettingsOut,
+    TestRecordingPatternRequest,
+    TestRecordingPatternResponse,
     ValidateDirRequest,
     ValidateDirResponse,
 )
@@ -21,6 +23,7 @@ from app.security.path_guard import (
     validate_recording_dir,
 )
 from app.services.file_browser import browse_admin_roots
+from app.services.recording_parser import CompiledRecordingRules, validate_regex_pattern
 from app.services.settings_service import get_app_settings, update_app_settings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -40,6 +43,8 @@ def _format_settings(app_cfg: dict, settings: Settings, is_admin: bool) -> Setti
         ai_device_preference=str(app_cfg["ai_device_preference"]),
         auto_clip_min_duration_sec=int(app_cfg["auto_clip_min_duration_sec"]),
         auto_clip_max_duration_sec=int(app_cfg["auto_clip_max_duration_sec"]),
+        recording_filename_pattern=str(app_cfg.get("recording_filename_pattern") or ""),
+        recording_dir_pattern=str(app_cfg.get("recording_dir_pattern") or ""),
     )
 
 
@@ -105,3 +110,22 @@ def browse_roots(
 ) -> DirectoryBrowseResponse:
     roots = settings.recording_roots if kind == "recording" else settings.export_roots
     return browse_admin_roots(kind=kind, allowed_roots=roots, target_path=path)
+
+
+@router.post("/test-recording-pattern", response_model=TestRecordingPatternResponse)
+def test_recording_pattern(
+    payload: TestRecordingPatternRequest,
+    _user: User = Depends(get_current_user),
+) -> TestRecordingPatternResponse:
+    try:
+        file_re = validate_regex_pattern(payload.filename_pattern, field_label="文件名解析")
+        dir_re = validate_regex_pattern(payload.dir_pattern, field_label="目录解析")
+    except ValueError as exc:
+        return TestRecordingPatternResponse(valid=False, error=str(exc), parsed=None)
+
+    rules = CompiledRecordingRules(file_re=file_re, dir_re=dir_re)
+    return TestRecordingPatternResponse(
+        valid=True,
+        error=None,
+        parsed=rules.parse_sample_path(payload.sample_path),
+    )

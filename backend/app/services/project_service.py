@@ -4,7 +4,7 @@ from pathlib import Path
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db.models import (
     AnalysisRun,
     DetectionSegment,
@@ -34,10 +34,28 @@ from app.security.path_guard import (
 )
 from app.services.export_progress import get_jobs_progress_batch, summarize_files_progress
 from app.services.media_probe import compute_sampled_hash, probe_video_metadata
+from app.services.recording_parser import CompiledRecordingRules
+from app.services.settings_service import get_app_settings
+
+
+def _resolve_recording_rules(
+    db: Session,
+    settings: Settings | None = None,
+    recording_rules: CompiledRecordingRules | None = None,
+) -> CompiledRecordingRules:
+    if recording_rules is not None:
+        return recording_rules
+    effective_settings = settings or get_settings()
+    app_cfg = get_app_settings(db, effective_settings)
+    return CompiledRecordingRules.from_app_settings(app_cfg)
 
 
 def _build_project_summary(
-    db: Session, project: Project, source_file: SourceFile
+    db: Session,
+    project: Project,
+    source_file: SourceFile,
+    *,
+    recording_rules: CompiledRecordingRules | None = None,
 ) -> ProjectSummaryOut:
     det_count = (
         db.scalar(
@@ -64,6 +82,12 @@ def _build_project_summary(
         select(func.count(ExportJob.id)).where(ExportJob.project_id == project.id)
     )
 
+    parsed = (
+        recording_rules.parse_file(source_file.relative_path, source_file.file_name)
+        if recording_rules is not None
+        else None
+    )
+
     return ProjectSummaryOut(
         id=project.id,
         title=project.title,
@@ -85,6 +109,7 @@ def _build_project_summary(
         edit_segment_count=int(edit_count or 0),
         confirmed_segment_count=int(confirmed_count or 0),
         export_job_count=int(export_count or 0),
+        parsed=parsed,
         created_at=project.created_at,
         updated_at=project.updated_at,
     )
@@ -95,11 +120,15 @@ def ensure_projects_for_paths(
     recording_dir: Path,
     allowed_roots: list[Path],
     relative_paths: list[str],
+    *,
+    settings: Settings | None = None,
+    recording_rules: CompiledRecordingRules | None = None,
 ) -> BatchProjectResponse:
     """Idempotently create or reopen projects for recording files.
 
     Re-selecting the same video never creates duplicate projects or triggers auto-export.
     """
+    rules = _resolve_recording_rules(db, settings, recording_rules)
     created_count = 0
     existing_count = 0
     result_projects: list[ProjectSummaryOut] = []
@@ -155,7 +184,7 @@ def ensure_projects_for_paths(
         else:
             existing_count += 1
 
-        result_projects.append(_build_project_summary(db, project, sf))
+        result_projects.append(_build_project_summary(db, project, sf, recording_rules=rules))
 
     db.commit()
     return BatchProjectResponse(
@@ -229,7 +258,10 @@ def list_projects(
     status: str = "",
     page: int = 1,
     page_size: int = 20,
+    settings: Settings | None = None,
+    recording_rules: CompiledRecordingRules | None = None,
 ) -> ProjectListResponse:
+    rules = _resolve_recording_rules(db, settings, recording_rules)
     stmt = select(Project, SourceFile).join(SourceFile, Project.source_file_id == SourceFile.id)
     if query_text.strip():
         pattern = f"%{query_text.strip()}%"
@@ -248,12 +280,17 @@ def list_projects(
         .limit(page_size)
     ).all()
 
-    items = [_build_project_summary(db, proj, sf) for proj, sf in rows]
+    items = [_build_project_summary(db, proj, sf, recording_rules=rules) for proj, sf in rows]
     return ProjectListResponse(total=total, page=page, page_size=page_size, items=items)
 
 
 def get_project_detail(
-    db: Session, project_id: int, *, redis_url: str | None = None
+    db: Session,
+    project_id: int,
+    *,
+    redis_url: str | None = None,
+    settings: Settings | None = None,
+    recording_rules: CompiledRecordingRules | None = None,
 ) -> ProjectDetailOut | None:
     row = db.execute(
         select(Project, SourceFile)
@@ -263,6 +300,7 @@ def get_project_detail(
     if row is None:
         return None
     project, sf = row
+    rules = _resolve_recording_rules(db, settings, recording_rules)
 
     runs = db.scalars(
         select(AnalysisRun)
@@ -294,14 +332,6 @@ def get_project_detail(
             .order_by(ExportJob.created_at.desc())
         ).all()
     )
-
-    exports = list(
-        db.scalars(
-            select(ExportJob)
-            .where(ExportJob.project_id == project.id)
-            .order_by(ExportJob.created_at.desc())
-        ).all()
-    )
     export_files_by_job: dict[int, list[ExportFile]] = {}
     live_batch: dict[int, dict[int, dict]] = {}
     seg_durations = {e.id: max(0, e.end_ms - e.start_ms) for e in edits}
@@ -316,7 +346,9 @@ def get_project_detail(
         )
         for ef in all_files:
             export_files_by_job.setdefault(ef.export_job_id, []).append(ef)
-        effective_redis_url = redis_url if redis_url is not None else get_settings().redis_url
+        effective_redis_url = (
+            redis_url if redis_url is not None else (settings or get_settings()).redis_url
+        )
         live_batch = get_jobs_progress_batch(effective_redis_url, job_ids)
 
     export_job_outs: list[ExportJobOut] = []
@@ -351,7 +383,7 @@ def get_project_detail(
         )
 
     return ProjectDetailOut(
-        project=_build_project_summary(db, project, sf),
+        project=_build_project_summary(db, project, sf, recording_rules=rules),
         source_file=SourceFileOut(
             id=sf.id,
             relative_path=sf.relative_path,
@@ -378,6 +410,9 @@ def get_project_detail(
                 device_used=r.device_used,
                 status=r.status,
                 progress=r.progress,
+                current_chunk=r.current_chunk,
+                total_chunks=r.total_chunks,
+                summary_json=r.summary_json,
                 error_message=r.error_message,
                 started_at=r.started_at,
                 finished_at=r.finished_at,
@@ -431,7 +466,13 @@ def delete_project_record(db: Session, project_id: int) -> bool:
     return True
 
 
-def get_dashboard_summary(db: Session) -> DashboardSummaryOut:
+def get_dashboard_summary(
+    db: Session,
+    *,
+    settings: Settings | None = None,
+    recording_rules: CompiledRecordingRules | None = None,
+) -> DashboardSummaryOut:
+    rules = _resolve_recording_rules(db, settings, recording_rules)
     status_counts = {s.value: 0 for s in ProjectStatus}
     rows = db.execute(
         select(Project.status, func.count(Project.id)).group_by(Project.status)
@@ -447,7 +488,9 @@ def get_dashboard_summary(db: Session) -> DashboardSummaryOut:
         .order_by(Project.updated_at.desc())
         .limit(8)
     ).all()
-    recent = [_build_project_summary(db, proj, sf) for proj, sf in recent_rows]
+    recent = [
+        _build_project_summary(db, proj, sf, recording_rules=rules) for proj, sf in recent_rows
+    ]
 
     return DashboardSummaryOut(
         total_projects=total,

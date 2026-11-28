@@ -19,6 +19,7 @@ from app.security.path_guard import (
     resolve_subpath,
     resolve_within_roots,
 )
+from app.services.recording_parser import CompiledRecordingRules
 
 EXPORT_MEDIA_EXTENSIONS = SUPPORTED_VIDEO_EXTENSIONS | {".aac", ".m4a", ".mp3", ".flac", ".wav"}
 
@@ -54,10 +55,11 @@ def list_directory_entries(
     relative_dir: str = "",
     only_supported: bool = True,
     search: str = "",
-    sort_by: Literal["name", "size", "mtime"] = "name",
+    sort_by: Literal["recorded_at", "name", "size", "mtime"] = "name",
     sort_order: Literal["asc", "desc"] = "asc",
     page: int = 1,
     page_size: int = 50,
+    recording_rules: CompiledRecordingRules | None = None,
 ) -> FileBrowserResponse:
     """List folders and media files inside a validated server directory."""
     resolved_dir, normalized_rel = resolve_subpath(
@@ -87,8 +89,29 @@ def list_directory_entries(
 
         if not is_dir and only_supported and not is_supported:
             continue
-        if search_lower and search_lower not in child.name.lower():
-            continue
+
+        parsed = None
+        if kind == "recordings" and recording_rules is not None:
+            parsed = (
+                recording_rules.parse_dir_name(child.name)
+                if is_dir
+                else recording_rules.parse_file(safe_rel, child.name)
+            )
+
+        if search_lower:
+            haystacks = [child.name.lower()]
+            if parsed is not None:
+                for val in (
+                    parsed.stream_title,
+                    parsed.streamer_name,
+                    parsed.room_id,
+                    parsed.recorded_at,
+                    parsed.recorded_date,
+                ):
+                    if val:
+                        haystacks.append(val.lower())
+            if not any(search_lower in part for part in haystacks):
+                continue
 
         stat = resolved_child.stat()
         raw_entries.append(
@@ -101,30 +124,42 @@ def list_directory_entries(
                 "mtime_ts": stat.st_mtime,
                 "mtime": datetime.fromtimestamp(stat.st_mtime, tz=UTC),
                 "is_supported_media": is_supported,
+                "parsed": parsed,
             }
         )
 
     reverse = sort_order == "desc"
+    dirs = [e for e in raw_entries if e["entry_type"] == "dir"]
+    files = [e for e in raw_entries if e["entry_type"] == "file"]
+
+    dirs.sort(key=lambda e: e["name"].lower(), reverse=(sort_by == "name" and reverse))
+
     if sort_by == "size":
-        raw_entries.sort(
-            key=lambda e: (e["entry_type"] != "dir", e["size"], e["name"].lower()),
-            reverse=reverse,
-        )
+        files.sort(key=lambda e: (e["size"], e["name"].lower()), reverse=reverse)
     elif sort_by == "mtime":
-        raw_entries.sort(
-            key=lambda e: (e["entry_type"] != "dir", e["mtime_ts"], e["name"].lower()),
+        files.sort(key=lambda e: (e["mtime_ts"], e["name"].lower()), reverse=reverse)
+    elif sort_by == "recorded_at":
+        parsed_files = [
+            e
+            for e in files
+            if e["parsed"] is not None
+            and (e["parsed"].recorded_at is not None or e["parsed"].recorded_date is not None)
+        ]
+        unparsed_files = [e for e in files if e not in parsed_files]
+        parsed_files.sort(
+            key=lambda e: (
+                e["parsed"].recorded_at or f"{e['parsed'].recorded_date} 00:00:00",
+                e["mtime_ts"],
+                e["name"].lower(),
+            ),
             reverse=reverse,
         )
+        unparsed_files.sort(key=lambda e: (e["mtime_ts"], e["name"].lower()), reverse=reverse)
+        files = parsed_files + unparsed_files
     else:
-        raw_entries.sort(
-            key=lambda e: (0 if e["entry_type"] == "dir" else 1, e["name"].lower()),
-            reverse=reverse,
-        )
-        if reverse:
-            # Keep directories listed before files even when name sorting is descending.
-            dirs = [e for e in raw_entries if e["entry_type"] == "dir"]
-            files = [e for e in raw_entries if e["entry_type"] == "file"]
-            raw_entries = dirs + files
+        files.sort(key=lambda e: e["name"].lower(), reverse=reverse)
+
+    raw_entries = dirs + files
 
     total = len(raw_entries)
     offset = max(0, (page - 1) * page_size)
@@ -158,6 +193,7 @@ def list_directory_entries(
                 last_analyzed_at=meta.get("last_analyzed_at"),
                 segment_count=meta.get("segment_count", 0),
                 export_count=meta.get("export_count", 0),
+                parsed=entry.get("parsed"),
             )
         )
 

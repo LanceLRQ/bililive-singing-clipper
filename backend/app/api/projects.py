@@ -30,8 +30,9 @@ router = APIRouter(prefix="/api", tags=["projects"])
 def dashboard_summary(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> DashboardSummaryOut:
-    return get_dashboard_summary(db)
+    return get_dashboard_summary(db, settings=settings)
 
 
 @router.get("/projects", response_model=ProjectListResponse)
@@ -42,9 +43,15 @@ def list_all_projects(
     page_size: int = Query(default=20, ge=1, le=100),
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> ProjectListResponse:
     return list_projects(
-        db, query_text=q, status=status_filter, page=page, page_size=page_size
+        db,
+        query_text=q,
+        status=status_filter,
+        page=page,
+        page_size=page_size,
+        settings=settings,
     )
 
 
@@ -57,7 +64,7 @@ def create_projects_batch(
 ) -> BatchProjectResponse:
     rec_dir = get_validated_recording_dir(db, settings)
     return ensure_projects_for_paths(
-        db, rec_dir, settings.recording_roots, payload.relative_paths
+        db, rec_dir, settings.recording_roots, payload.relative_paths, settings=settings
     )
 
 
@@ -77,7 +84,9 @@ def create_projects_from_folder(
     )
     if not paths:
         return BatchProjectResponse(created_count=0, existing_count=0, projects=[])
-    return ensure_projects_for_paths(db, rec_dir, settings.recording_roots, paths)
+    return ensure_projects_for_paths(
+        db, rec_dir, settings.recording_roots, paths, settings=settings
+    )
 
 
 @router.get("/projects/{project_id}", response_model=ProjectDetailOut)
@@ -87,7 +96,9 @@ def read_project_detail(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> ProjectDetailOut:
-    detail = get_project_detail(db, project_id, redis_url=settings.redis_url)
+    detail = get_project_detail(
+        db, project_id, redis_url=settings.redis_url, settings=settings
+    )
     if detail is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
     return detail

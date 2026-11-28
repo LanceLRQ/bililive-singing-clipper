@@ -32,6 +32,8 @@ class DirectorySettingsPayload(BaseModel):
     ai_device_preference: Literal["auto", "cuda", "cpu"] | None = None
     auto_clip_min_duration_sec: int | None = Field(default=None, ge=30, le=3600)
     auto_clip_max_duration_sec: int | None = Field(default=None, ge=60, le=7200)
+    recording_filename_pattern: str | None = Field(default=None, max_length=256)
+    recording_dir_pattern: str | None = Field(default=None, max_length=256)
 
 
 class SettingsOut(BaseModel):
@@ -47,6 +49,29 @@ class SettingsOut(BaseModel):
     ai_device_preference: str
     auto_clip_min_duration_sec: int = 120
     auto_clip_max_duration_sec: int = 300
+    recording_filename_pattern: str = ""
+    recording_dir_pattern: str = ""
+
+
+class ParsedRecordingMeta(BaseModel):
+    matched: bool = False
+    room_id: str | None = None
+    streamer_name: str | None = None
+    stream_title: str | None = None
+    recorded_at: str | None = None
+    recorded_date: str | None = None
+
+
+class TestRecordingPatternRequest(BaseModel):
+    filename_pattern: str = Field(default="", max_length=256)
+    dir_pattern: str = Field(default="", max_length=256)
+    sample_path: str = Field(min_length=1, max_length=512)
+
+
+class TestRecordingPatternResponse(BaseModel):
+    valid: bool
+    error: str | None = None
+    parsed: ParsedRecordingMeta | None = None
 
 
 class ValidateDirRequest(BaseModel):
@@ -97,6 +122,7 @@ class FileEntryOut(BaseModel):
     last_analyzed_at: datetime | None = None
     segment_count: int = 0
     export_count: int = 0
+    parsed: ParsedRecordingMeta | None = None
 
 
 class FileBrowserResponse(BaseModel):
@@ -163,6 +189,7 @@ class ProjectSummaryOut(BaseModel):
     edit_segment_count: int
     confirmed_segment_count: int
     export_job_count: int
+    parsed: ParsedRecordingMeta | None = None
     created_at: datetime
     updated_at: datetime
 

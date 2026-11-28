@@ -10,7 +10,9 @@ from app.db.session import get_db
 from app.schemas import FileBrowserResponse, ProbeFileRequest, SourceFileOut
 from app.services.file_browser import list_directory_entries
 from app.services.project_service import probe_source_file
+from app.services.recording_parser import CompiledRecordingRules
 from app.services.settings_service import (
+    get_app_settings,
     get_validated_export_dir,
     get_validated_recording_dir,
 )
@@ -23,7 +25,7 @@ def browse_recordings(
     path: str = Query(default="", max_length=1024),
     only_supported: bool = Query(default=True),
     search: str = Query(default="", max_length=128),
-    sort_by: Literal["name", "size", "mtime"] = Query(default="name"),
+    sort_by: Literal["recorded_at", "name", "size", "mtime"] = Query(default="name"),
     sort_order: Literal["asc", "desc"] = Query(default="asc"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
@@ -32,6 +34,7 @@ def browse_recordings(
     settings: Settings = Depends(get_settings),
 ) -> FileBrowserResponse:
     rec_dir = get_validated_recording_dir(db, settings)
+    recording_rules = CompiledRecordingRules.from_app_settings(get_app_settings(db, settings))
     return list_directory_entries(
         db=db,
         base_dir=rec_dir,
@@ -44,6 +47,7 @@ def browse_recordings(
         sort_order=sort_order,
         page=page,
         page_size=page_size,
+        recording_rules=recording_rules,
     )
 
 

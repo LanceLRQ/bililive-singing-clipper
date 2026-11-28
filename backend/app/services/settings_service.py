@@ -12,6 +12,11 @@ from app.security.path_guard import (
     validate_export_dir,
     validate_recording_dir,
 )
+from app.services.recording_parser import (
+    DEFAULT_RECORDING_DIR_PATTERN,
+    DEFAULT_RECORDING_FILENAME_PATTERN,
+    validate_regex_pattern,
+)
 
 APP_SETTINGS_KEY = "app_settings"
 
@@ -27,6 +32,8 @@ def default_app_settings(settings: Settings) -> dict[str, Any]:
         "ai_device_preference": settings.ai_device,
         "auto_clip_min_duration_sec": settings.auto_clip_min_duration_sec,
         "auto_clip_max_duration_sec": settings.auto_clip_max_duration_sec,
+        "recording_filename_pattern": DEFAULT_RECORDING_FILENAME_PATTERN,
+        "recording_dir_pattern": DEFAULT_RECORDING_DIR_PATTERN,
     }
 
 
@@ -108,10 +115,27 @@ def update_app_settings(
         "ai_device_preference",
         "auto_clip_min_duration_sec",
         "auto_clip_max_duration_sec",
+        "recording_filename_pattern",
+        "recording_dir_pattern",
     ):
         val = getattr(payload, field)
         if val is not None:
-            current[field] = val
+            current[field] = (
+                val.strip() if isinstance(val, str) and field.endswith("_pattern") else val
+            )
+
+    try:
+        validate_regex_pattern(
+            str(current.get("recording_filename_pattern") or ""), field_label="文件名解析"
+        )
+        validate_regex_pattern(
+            str(current.get("recording_dir_pattern") or ""), field_label="目录解析"
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
 
     min_sec = int(current["auto_clip_min_duration_sec"])
     max_sec = int(current["auto_clip_max_duration_sec"])
