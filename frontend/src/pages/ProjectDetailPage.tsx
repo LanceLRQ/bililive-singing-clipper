@@ -1,10 +1,9 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Cpu,
   GitCompare,
-  Layers,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -15,15 +14,18 @@ import {
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { AnalysisCompareModal } from "@/components/AnalysisCompareModal";
+import { ReviewToolbar } from "@/components/ReviewToolbar";
+import { SegmentListTable } from "@/components/SegmentListTable";
 import { StatusBadge } from "@/components/StatusBadge";
+import { StudioTimeline } from "@/components/StudioTimeline";
 import { VideoPlayer } from "@/components/VideoPlayer";
-import { WaveformPreview } from "@/components/WaveformPreview";
 import {
   formatBytes,
   formatDateTime,
   formatDuration,
   SEGMENT_LABEL_META,
 } from "@/lib/format";
+import { useTimelineStore } from "@/store/timelineStore";
 
 export function ProjectDetailPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -34,9 +36,26 @@ export function ProjectDetailPage() {
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [mediaDurationSec, setMediaDurationSec] = useState(0);
+  const [previewStopMs, setPreviewStopMs] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showReanalyzeConfirm, setShowReanalyzeConfirm] = useState(false);
   const [compareIds, setCompareIds] = useState<{ base: number; target: number } | null>(null);
+
+  const {
+    items: editItems,
+    activeKey,
+    dirty,
+    initFromServer,
+    stepSelection,
+    commitUpdate,
+    toggleConfirm,
+    toggleFalsePositive,
+    splitAt,
+    mergeSelected,
+    undo,
+    redo,
+    toSavePayload,
+  } = useTimelineStore();
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["project", id],
@@ -49,6 +68,18 @@ export function ProjectDetailPage() {
         : false;
     },
   });
+
+  const { data: segmentsData } = useQuery({
+    queryKey: ["project", id, "segments"],
+    queryFn: () => api.getProjectSegments(id),
+    enabled: Number.isFinite(id) && id > 0,
+  });
+
+  useEffect(() => {
+    if (segmentsData && !dirty) {
+      initFromServer(segmentsData.edit_segments);
+    }
+  }, [segmentsData, dirty, initFromServer]);
 
   const { data: waveform } = useQuery({
     queryKey: ["project", id, "waveform"],
@@ -67,6 +98,31 @@ export function ProjectDetailPage() {
         : false;
     },
   });
+
+  const handleSeek = useCallback((sec: number) => {
+    setPreviewStopMs(null);
+    const el = videoElRef.current;
+    if (!el) return;
+    el.currentTime = Math.max(0, sec);
+    setCurrentTimeSec(el.currentTime);
+  }, []);
+
+  const handlePlayRange = useCallback((startMs: number, endMs: number) => {
+    const el = videoElRef.current;
+    if (!el) return;
+    el.currentTime = Math.max(0, startMs / 1000);
+    setPreviewStopMs(endMs);
+    void el.play();
+  }, []);
+
+  // Auto-pause at segment preview end
+  useEffect(() => {
+    if (previewStopMs === null) return;
+    if (currentTimeSec * 1000 >= previewStopMs) {
+      videoElRef.current?.pause();
+      setPreviewStopMs(null);
+    }
+  }, [currentTimeSec, previewStopMs]);
 
   const probeMutation = useMutation({
     mutationFn: (relPath: string) => api.probeFile(relPath, true),
@@ -90,10 +146,42 @@ export function ProjectDetailPage() {
       setShowReanalyzeConfirm(false);
       setNotice(res.message);
       queryClient.invalidateQueries({ queryKey: ["project", id] });
+      queryClient.invalidateQueries({ queryKey: ["project", id, "segments"] });
       queryClient.invalidateQueries({ queryKey: ["project", id, "task-logs"] });
     },
     onError: (err) => {
       setNotice(err instanceof ApiError ? err.message : "发起识别任务失败");
+    },
+  });
+
+  const saveSegmentsMutation = useMutation({
+    mutationFn: () => api.saveProjectSegments(id, toSavePayload()),
+    onSuccess: (res) => {
+      initFromServer(res.edit_segments);
+      queryClient.invalidateQueries({ queryKey: ["project", id] });
+      queryClient.invalidateQueries({ queryKey: ["project", id, "segments"] });
+      setNotice("已保存人工修正的切片区间（AI 原始识别结果保持独立不变）。");
+    },
+    onError: (err) => {
+      setNotice(err instanceof ApiError ? err.message : "保存区间失败");
+    },
+  });
+
+  const confirmReviewMutation = useMutation({
+    mutationFn: async () => {
+      if (dirty) {
+        await api.saveProjectSegments(id, toSavePayload());
+      }
+      return api.confirmProjectReview(id);
+    },
+    onSuccess: (res) => {
+      initFromServer(res.edit_segments);
+      queryClient.invalidateQueries({ queryKey: ["project", id] });
+      queryClient.invalidateQueries({ queryKey: ["project", id, "segments"] });
+      setNotice("已完成人工复核确认，可前往导出。");
+    },
+    onError: (err) => {
+      setNotice(err instanceof ApiError ? err.message : "确认复核失败");
     },
   });
 
@@ -109,6 +197,7 @@ export function ProjectDetailPage() {
     mutationFn: (runId: number) => api.restoreEditsFromRun(id, runId),
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["project", id] });
+      queryClient.invalidateQueries({ queryKey: ["project", id, "segments"] });
       setNotice(`已从该 AI 识别版本恢复 ${res.restored_count} 个候选切片区间。`);
     },
   });
@@ -120,6 +209,76 @@ export function ProjectDetailPage() {
       navigate("/projects", { replace: true });
     },
   });
+
+  const activeSegment = editItems.find((i) => i.clientKey === activeKey) ?? null;
+
+  // Global keyboard shortcuts when not typing in an input
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (dirty) saveSegmentsMutation.mutate();
+        return;
+      }
+      if (e.key === " ") {
+        e.preventDefault();
+        const el = videoElRef.current;
+        if (el) {
+          if (el.paused) void el.play();
+          else el.pause();
+        }
+      } else if (e.key === "[") {
+        const prev = stepSelection(-1);
+        if (prev) handlePlayRange(prev.start_ms, prev.end_ms);
+      } else if (e.key === "]") {
+        const next = stepSelection(1);
+        if (next) handlePlayRange(next.start_ms, next.end_ms);
+      } else if (e.key.toLowerCase() === "i" && activeSegment) {
+        const ms = Math.round(currentTimeSec * 1000);
+        if (ms < activeSegment.end_ms - 500) {
+          commitUpdate(activeSegment.clientKey, { start_ms: ms });
+        }
+      } else if (e.key.toLowerCase() === "o" && activeSegment) {
+        const ms = Math.round(currentTimeSec * 1000);
+        if (ms > activeSegment.start_ms + 500) {
+          commitUpdate(activeSegment.clientKey, { end_ms: ms });
+        }
+      } else if (e.key.toLowerCase() === "c" && activeSegment) {
+        toggleConfirm(activeSegment.clientKey);
+      } else if (e.key.toLowerCase() === "x" && activeSegment) {
+        toggleFalsePositive(activeSegment.clientKey);
+      } else if (e.key.toLowerCase() === "s" && activeSegment) {
+        splitAt(activeSegment.clientKey, Math.round(currentTimeSec * 1000));
+      } else if (e.key.toLowerCase() === "m") {
+        mergeSelected();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeSegment,
+    currentTimeSec,
+    dirty,
+    undo,
+    redo,
+    stepSelection,
+    handlePlayRange,
+    commitUpdate,
+    toggleConfirm,
+    toggleFalsePositive,
+    splitAt,
+    mergeSelected,
+    saveSegmentsMutation,
+  ]);
 
   if (isLoading) {
     return <div className="p-6 text-sm text-slate-400">正在加载项目工作区...</div>;
@@ -138,36 +297,38 @@ export function ProjectDetailPage() {
     );
   }
 
-  const { project, source_file, analysis_runs, detection_segments, edit_segments, export_jobs } =
-    data;
+  const { project, source_file, analysis_runs, detection_segments, export_jobs } = data;
+  const effectiveDetections = segmentsData?.detection_segments ?? detection_segments;
 
   const fallbackDurationSec = source_file.duration_ms ? source_file.duration_ms / 1000 : 0;
   const effectiveDurationSec = mediaDurationSec > 0 ? mediaDurationSec : fallbackDurationSec;
   const activeRun = analysis_runs.find((r) => ["queued", "running"].includes(r.status));
   const completedRuns = analysis_runs.filter((r) => r.status === "completed");
 
-  const handleSeek = (sec: number) => {
-    const el = videoElRef.current;
-    if (!el) return;
-    el.currentTime = Math.max(0, sec);
-    setCurrentTimeSec(el.currentTime);
-  };
-
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Link
             to="/projects"
-            className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-amber-300 mb-1.5"
+            className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-amber-300 mb-1"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> 返回项目列表
           </Link>
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-lg font-semibold text-white">{project.title}</h1>
             <StatusBadge status={project.status} />
+            <span className="text-xs text-slate-400 tabular-nums">
+              {formatDuration(
+                effectiveDurationSec > 0 ? effectiveDurationSec * 1000 : source_file.duration_ms
+              )}{" "}
+              · {formatBytes(source_file.file_size)} ·{" "}
+              {source_file.width && source_file.height
+                ? `${source_file.width}x${source_file.height}`
+                : "未探测"}
+            </span>
           </div>
-          <p className="text-xs text-slate-400 mt-0.5">{source_file.relative_path}</p>
+          <p className="text-xs text-slate-500 mt-0.5">{source_file.relative_path}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -205,7 +366,7 @@ export function ProjectDetailPage() {
               className="inline-flex items-center gap-1.5 rounded border border-[#2a3145] bg-[#161b26] px-3 py-1.5 text-slate-200 hover:bg-[#1f2636]"
             >
               <GitCompare className="h-3.5 w-3.5" />
-              对比版本 (v{completedRuns[1].version} / v{completedRuns[0].version})
+              对比版本
             </button>
           )}
 
@@ -216,7 +377,7 @@ export function ProjectDetailPage() {
             className="inline-flex items-center gap-1.5 rounded border border-[#2a3145] bg-[#161b26] px-3 py-1.5 text-slate-200 hover:bg-[#1f2636]"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            刷新元数据
+            刷新信息
           </button>
 
           <button
@@ -231,7 +392,7 @@ export function ProjectDetailPage() {
             className="inline-flex items-center gap-1.5 rounded border border-rose-800/70 bg-rose-950/30 px-3 py-1.5 text-rose-300 hover:bg-rose-950/60"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            删除项目
+            删除记录
           </button>
         </div>
       </div>
@@ -276,44 +437,6 @@ export function ProjectDetailPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
-        <div className="rounded-lg border border-[#232838] bg-[#13161f] p-3">
-          <div className="text-slate-400">视频时长</div>
-          <div className="mt-1 text-sm font-medium tabular-nums text-white">
-            {formatDuration(
-              effectiveDurationSec > 0 ? effectiveDurationSec * 1000 : source_file.duration_ms
-            )}
-          </div>
-        </div>
-        <div className="rounded-lg border border-[#232838] bg-[#13161f] p-3">
-          <div className="text-slate-400">分辨率 / 编码</div>
-          <div className="mt-1 text-sm font-medium tabular-nums text-white">
-            {source_file.width && source_file.height
-              ? `${source_file.width}x${source_file.height}`
-              : "未探测"}{" "}
-            · {source_file.video_codec ?? "-"}
-          </div>
-        </div>
-        <div className="rounded-lg border border-[#232838] bg-[#13161f] p-3">
-          <div className="text-slate-400">文件大小</div>
-          <div className="mt-1 text-sm font-medium tabular-nums text-white">
-            {formatBytes(source_file.file_size)}
-          </div>
-        </div>
-        <div className="rounded-lg border border-[#232838] bg-[#13161f] p-3">
-          <div className="text-slate-400">采样指纹</div>
-          <div className="mt-1 text-xs font-mono truncate text-slate-300">
-            {source_file.sampled_hash ? source_file.sampled_hash.slice(0, 16) + "…" : "未计算"}
-          </div>
-        </div>
-        <div className="rounded-lg border border-[#232838] bg-[#13161f] p-3">
-          <div className="text-slate-400">上次识别</div>
-          <div className="mt-1 text-sm font-medium tabular-nums text-white">
-            {formatDateTime(project.last_analyzed_at)}
-          </div>
-        </div>
-      </div>
-
       <VideoPlayer
         streamUrl={`/api/projects/${project.id}/stream`}
         extension={source_file.extension}
@@ -326,27 +449,42 @@ export function ProjectDetailPage() {
         onDurationChange={setMediaDurationSec}
       />
 
-      <WaveformPreview
-        waveform={waveform}
+      <StudioTimeline
         durationSec={effectiveDurationSec}
         currentTimeSec={currentTimeSec}
+        waveform={waveform}
+        detections={effectiveDetections}
         onSeek={handleSeek}
-        onGenerate={() => waveformMutation.mutate()}
-        isGenerating={waveformMutation.isPending}
+        onGenerateWaveform={() => waveformMutation.mutate()}
+        isGeneratingWaveform={waveformMutation.isPending}
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <ReviewToolbar
+        currentTimeSec={currentTimeSec}
+        durationSec={effectiveDurationSec}
+        activeSegment={activeSegment}
+        onPlayRange={handlePlayRange}
+        onSave={() => saveSegmentsMutation.mutate()}
+        onConfirmAllReview={() => confirmReviewMutation.mutate()}
+        isSaving={saveSegmentsMutation.isPending}
+        isConfirming={confirmReviewMutation.isPending}
+      />
+
+      <SegmentListTable detections={effectiveDetections} onPlayRange={handlePlayRange} />
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="rounded-lg border border-[#232838] bg-[#13161f] p-4 space-y-2.5">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-medium text-slate-200 flex items-center gap-1.5">
-              <Cpu className="h-3.5 w-3.5 text-amber-400" /> A 层：AI 原始识别 ({detection_segments.length})
+              <Cpu className="h-3.5 w-3.5 text-amber-400" /> A 层：AI 原始识别 ({effectiveDetections.length}) · 上次分析{" "}
+              {formatDateTime(project.last_analyzed_at)}
             </h3>
             {completedRuns[0] && (
               <button
                 type="button"
                 onClick={() => {
                   if (
-                    window.confirm("将使用所选 AI 版本覆盖当前人工切片区间，确认继续？")
+                    window.confirm("将使用所选 AI 原始识别结果覆盖当前人工切片区间，确认继续？")
                   ) {
                     restoreMutation.mutate(completedRuns[0].id);
                   }
@@ -357,11 +495,11 @@ export function ProjectDetailPage() {
               </button>
             )}
           </div>
-          <div className="max-h-56 overflow-y-auto space-y-1 text-xs">
-            {detection_segments.length === 0 ? (
+          <div className="max-h-44 overflow-y-auto space-y-1 text-xs">
+            {effectiveDetections.length === 0 ? (
               <div className="text-slate-500">尚未生成 AI 识别记录</div>
             ) : (
-              detection_segments.map((seg) => {
+              effectiveDetections.map((seg) => {
                 const meta = SEGMENT_LABEL_META[seg.label] ?? SEGMENT_LABEL_META.unknown;
                 return (
                   <button
@@ -385,34 +523,9 @@ export function ProjectDetailPage() {
 
         <div className="rounded-lg border border-[#232838] bg-[#13161f] p-4 space-y-2.5">
           <h3 className="text-xs font-medium text-slate-200 flex items-center gap-1.5">
-            <Layers className="h-3.5 w-3.5 text-sky-400" /> B 层：人工切片区间 ({edit_segments.length})
+            <Terminal className="h-3.5 w-3.5 text-emerald-400" /> 后台任务日志 · 导出任务 {export_jobs.length} 次
           </h3>
-          <div className="max-h-56 overflow-y-auto space-y-1 text-xs">
-            {edit_segments.length === 0 ? (
-              <div className="text-slate-500">暂无候选切片区间</div>
-            ) : (
-              edit_segments.map((seg) => (
-                <button
-                  key={seg.id}
-                  type="button"
-                  onClick={() => handleSeek(seg.start_ms / 1000)}
-                  className="w-full flex items-center justify-between rounded bg-[#0b0d12] px-2.5 py-1.5 hover:bg-[#191f2e] text-left tabular-nums"
-                >
-                  <span className="truncate text-slate-200">{seg.title || "未命名片段"}</span>
-                  <span className="font-mono text-slate-400">
-                    {formatDuration(seg.start_ms)} – {formatDuration(seg.end_ms)}
-                  </span>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-[#232838] bg-[#13161f] p-4 space-y-2.5">
-          <h3 className="text-xs font-medium text-slate-200 flex items-center gap-1.5">
-            <Terminal className="h-3.5 w-3.5 text-emerald-400" /> C 层与任务日志 ({export_jobs.length} 导出)
-          </h3>
-          <div className="max-h-56 overflow-y-auto space-y-1 text-[11px]">
+          <div className="max-h-44 overflow-y-auto space-y-1 text-[11px]">
             {(taskLogs ?? []).length === 0 ? (
               <div className="text-slate-500">暂无后台任务日志</div>
             ) : (

@@ -5,9 +5,11 @@ import type {
   DashboardSummary,
   DetectionSegment,
   DirectoryBrowseResponse,
+  EditSegmentInput,
   FileBrowserResponse,
   ProjectDetail,
   ProjectListResponse,
+  ProjectSegmentsResponse,
   SettingsData,
   SourceFile,
   StartAnalysisResponse,
@@ -229,5 +231,19 @@ export const api = {
   },
   getTaskLogs(projectId: number) {
     return request<TaskLogItem[]>(`/api/projects/${projectId}/task-logs`);
+  },
+  getProjectSegments(projectId: number) {
+    return request<ProjectSegmentsResponse>(`/api/projects/${projectId}/segments`);
+  },
+  saveProjectSegments(projectId: number, segments: EditSegmentInput[]) {
+    return request<ProjectSegmentsResponse>(`/api/projects/${projectId}/segments`, {
+      method: "PUT",
+      body: JSON.stringify({ segments }),
+    });
+  },
+  confirmProjectReview(projectId: number) {
+    return request<ProjectSegmentsResponse>(`/api/projects/${projectId}/confirm-review`, {
+      method: "POST",
+    });
   },
 };

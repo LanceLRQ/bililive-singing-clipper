@@ -261,3 +261,28 @@ export interface TaskLogItem {
   message: string;
   created_at: string;
 }
+
+export interface EditSegmentView extends EditSegment {
+  is_exported: boolean;
+  export_count: number;
+}
+
+export interface EditSegmentInput {
+  id?: number | null;
+  source_detection_id?: number | null;
+  title: string;
+  start_ms: number;
+  end_ms: number;
+  label: string;
+  is_manually_modified: boolean;
+  is_confirmed: boolean;
+  is_false_positive: boolean;
+  notes?: string | null;
+}
+
+export interface ProjectSegmentsResponse {
+  project_id: number;
+  project_status: string;
+  detection_segments: DetectionSegment[];
+  edit_segments: EditSegmentView[];
+}

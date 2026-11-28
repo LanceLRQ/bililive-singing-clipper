@@ -131,3 +131,11 @@ export function parseTimestampInput(raw: string): number | null {
   }
   return nums[0] * 3600 + nums[1] * 60 + nums[2];
 }
+
+export function formatTimeInput(ms: number): string {
+  const safeSec = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(safeSec / 3600);
+  const m = Math.floor((safeSec % 3600) / 60);
+  const s = safeSec % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}

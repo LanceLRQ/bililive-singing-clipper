@@ -317,3 +317,42 @@ class TaskLogOut(BaseModel):
     created_at: datetime
 
 
+class EditSegmentViewOut(EditSegmentOut):
+    is_exported: bool = False
+    export_count: int = 0
+
+
+class EditSegmentInput(BaseModel):
+    id: int | None = None
+    source_detection_id: int | None = None
+    title: str = Field(default="", max_length=255)
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(gt=0)
+    label: str = Field(default="singing", max_length=32)
+    is_manually_modified: bool = False
+    is_confirmed: bool = False
+    is_false_positive: bool = False
+    notes: str | None = None
+
+
+class ReplaceEditSegmentsRequest(BaseModel):
+    segments: list[EditSegmentInput]
+
+
+class MergeSegmentsRequest(BaseModel):
+    segment_ids: list[int] = Field(min_length=2, max_length=50)
+    title: str | None = Field(default=None, max_length=255)
+
+
+class SplitSegmentRequest(BaseModel):
+    split_at_ms: int = Field(gt=0)
+
+
+class ProjectSegmentsResponse(BaseModel):
+    project_id: int
+    project_status: str
+    detection_segments: list[DetectionSegmentOut]
+    edit_segments: list[EditSegmentViewOut]
+
+
+
