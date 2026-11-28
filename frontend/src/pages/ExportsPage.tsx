@@ -13,15 +13,18 @@ import {
 import { Link } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { StatusBadge } from "@/components/StatusBadge";
+import { DesktopDirectoryAction } from "@/components/DesktopDirectoryAction";
+import { useDesktopDirectory } from "@/lib/desktopQueries";
 import { formatBytes, formatDateTime, formatDuration, formatEta } from "@/lib/format";
 
 export function ExportsPage() {
+  const directory = useDesktopDirectory("export");
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<"jobs" | "files">("jobs");
   const [currentPath, setCurrentPath] = useState("");
   const [page, setPage] = useState(1);
 
-  const { data: jobs, isLoading: jobsLoading, refetch: refetchJobs } = useQuery({
+  const { data: jobs, isLoading: jobsLoading, error: jobsError, refetch: refetchJobs } = useQuery({
     queryKey: ["exports", "jobs"],
     queryFn: () => api.listExportJobs(),
     refetchInterval: (query) => {
@@ -38,7 +41,7 @@ export function ExportsPage() {
   } = useQuery({
     queryKey: ["files", "exports", currentPath, page],
     queryFn: () => api.browseExports({ path: currentPath, page, page_size: 50 }),
-    enabled: tab === "files",
+    enabled: tab === "files" && directory.ready,
   });
 
   const retryMutation = useMutation({
@@ -70,7 +73,15 @@ export function ExportsPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-[13px]">
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          {directory.path !== undefined && (
+            <DesktopDirectoryAction
+              kind="export"
+              path={filesError?.message.includes("尚未配置切片目录") ? null : directory.path}
+              allowChange
+              onSelected={() => enterDir("")}
+            />
+          )}
           <div className="inline-flex rounded-md border border-[var(--border)] bg-[var(--surface)] p-0.5">
             <button
               type="button"
@@ -98,6 +109,7 @@ export function ExportsPage() {
 
           <button
             type="button"
+            disabled={tab === "files" && !directory.ready}
             onClick={() => (tab === "jobs" ? refetchJobs() : refetchFiles())}
             className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--control)] bg-[var(--surface)] px-3 text-[var(--text)] hover:bg-[var(--raised)]"
           >
@@ -106,10 +118,13 @@ export function ExportsPage() {
         </div>
       </div>
 
+      {directory.error && <p role="alert" className="text-sm text-[var(--danger-fg)]">{directory.error.message}</p>}
       {tab === "jobs" ? (
         <div className="space-y-3">
           {jobsLoading ? (
             <div className="p-6 text-sm text-[var(--faint)]">加载导出任务...</div>
+          ) : jobsError ? (
+            <p role="alert" className="p-6 text-sm text-[var(--danger-fg)]">{jobsError.message}</p>
           ) : !jobs || jobs.length === 0 ? (
             <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-sm text-[var(--faint)]">
               暂无导出任务。请在项目详情页确认剪辑区间后点击「确认并导出」。
@@ -352,7 +367,9 @@ export function ExportsPage() {
               <div className="p-6 text-sm text-[var(--danger-fg)]">
                 {filesError instanceof ApiError ? filesError.message : "读取切片目录失败。"}
               </div>
-            ) : filesLoading ? (
+            ) : directory.path === "" ? (
+              <div className="p-6 text-sm text-[var(--muted)]">选择切片目录后可浏览导出文件。</div>
+            ) : filesLoading || !directory.ready ? (
               <div className="p-6 text-sm text-[var(--faint)]">加载中...</div>
             ) : !filesData || filesData.items.length === 0 ? (
               <div className="p-8 text-center text-sm text-[var(--faint)]">当前目录暂无导出切片。</div>

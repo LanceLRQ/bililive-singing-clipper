@@ -1,3 +1,4 @@
+import { getDesktopAuthHeaders, isTauriRuntime, resolveApiUrl, waitForSidecarReady } from "@/lib/desktop";
 import type {
   AnalysisCompareResponse,
   AnalysisRun,
@@ -36,16 +37,21 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (init.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
+  const send = async (refresh = false) => {
+    const config = await waitForSidecarReady(refresh);
+    const headers = getDesktopAuthHeaders(init.headers, config);
+    if (init.body && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    return fetch(resolveApiUrl(path, config), {
+      ...init,
+      credentials: config ? "omit" : "include",
+      headers,
+    });
+  };
 
-  const response = await fetch(path, {
-    ...init,
-    credentials: "include",
-    headers,
-  });
+  let response = await send();
+  if (response.status === 401 && isTauriRuntime()) response = await send(true);
 
   if (!response.ok) {
     let detail = `请求失败 (${response.status})`;
@@ -201,7 +207,7 @@ export const api = {
     payload: {
       force_reanalyze?: boolean;
       model_profile?: string;
-      device_preference?: string;
+      device_preference?: SettingsData["ai_device_preference"];
     } = {}
   ) {
     return request<StartAnalysisResponse>(`/api/projects/${projectId}/analyze`, {

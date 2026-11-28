@@ -12,6 +12,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    strictPort: Boolean(process.env.TAURI_ENV_PLATFORM),
+    watch: { ignored: ["**/src-tauri/**"] },
     proxy: {
       "/api": {
         target: "http://127.0.0.1:8000",

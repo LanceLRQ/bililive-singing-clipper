@@ -5,6 +5,7 @@ import {
   ListVideo,
   LogOut,
   Menu,
+  Monitor,
   PanelLeftClose,
   PanelLeftOpen,
   Scissors,
@@ -16,6 +17,7 @@ import { NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-route
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import type { User } from "@/api/types";
+import { isTauriRuntime } from "@/lib/desktop";
 import { BrandMark } from "@/components/BrandMark";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 
@@ -30,6 +32,9 @@ const NAV_ITEMS = [
 ];
 
 export function Layout({ user }: { user: User }) {
+  const desktop = isTauriRuntime();
+  const AccountIcon = desktop ? Monitor : Shield;
+  const accountLabel = desktop ? "本地桌面" : `${user.username} (${user.role})`;
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
@@ -111,16 +116,18 @@ export function Layout({ user }: { user: User }) {
             <ThemeSwitcher variant="segmented" />
             <div className="pt-3 border-t border-[var(--border)] flex items-center justify-between text-xs text-[var(--muted)]">
               <span className="inline-flex items-center gap-2">
-                <Shield className="h-3.5 w-3.5" />
-                {user.username} ({user.role})
+                <AccountIcon className="h-3.5 w-3.5" />
+                {accountLabel}
               </span>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 rounded border border-[var(--control)] px-3 py-1.5 text-[var(--text)] hover:bg-[var(--raised)]"
-              >
-                <LogOut className="h-3.5 w-3.5" /> 退出
-              </button>
+              {!desktop && (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1.5 rounded border border-[var(--control)] px-3 py-1.5 text-[var(--text)] hover:bg-[var(--raised)]"
+                >
+                  <LogOut className="h-3.5 w-3.5" /> 退出
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -203,20 +210,22 @@ export function Layout({ user }: { user: User }) {
           <div className="py-2.5 border-t border-[var(--border)] shrink-0 flex flex-col items-center gap-2">
             <ThemeSwitcher variant="icon" />
             <div
-              title={`${user.username} (${user.role})`}
+              title={accountLabel}
               className="h-7 w-7 rounded-full border border-[var(--control)] bg-[var(--raised)] flex items-center justify-center text-[11px] font-medium text-[var(--text)] uppercase"
             >
-              {user.username.slice(0, 1)}
+              {desktop ? <Monitor className="h-3.5 w-3.5" /> : user.username.slice(0, 1)}
             </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              title="退出登录"
-              aria-label="退出登录"
-              className="h-7 w-7 inline-flex items-center justify-center rounded text-[var(--faint)] hover:text-[var(--danger-fg)] hover:bg-[var(--raised)] transition-colors"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
+            {!desktop && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="退出登录"
+                aria-label="退出登录"
+                className="h-7 w-7 inline-flex items-center justify-center rounded text-[var(--faint)] hover:text-[var(--danger-fg)] hover:bg-[var(--raised)] transition-colors"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         ) : (
           <div className="border-t border-[var(--border)] shrink-0">
@@ -225,21 +234,25 @@ export function Layout({ user }: { user: User }) {
             </div>
             <div className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
-                <Shield className="h-3.5 w-3.5 text-[var(--faint)] shrink-0" />
-                <span className="truncate font-medium text-[var(--text)]">{user.username}</span>
-                <span className="rounded bg-[var(--raised)] border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--faint)] shrink-0">
-                  {user.role}
-                </span>
+                <AccountIcon className="h-3.5 w-3.5 text-[var(--faint)] shrink-0" />
+                <span className="truncate font-medium text-[var(--text)]">{desktop ? "本地桌面" : user.username}</span>
+                {!desktop && (
+                  <span className="rounded bg-[var(--raised)] border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--faint)] shrink-0">
+                    {user.role}
+                  </span>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                title="退出登录"
-                aria-label="退出登录"
-                className="p-1.5 rounded text-[var(--faint)] hover:text-[var(--danger-fg)] hover:bg-[var(--raised)] transition-colors"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-              </button>
+              {!desktop && (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title="退出登录"
+                  aria-label="退出登录"
+                  className="p-1.5 rounded text-[var(--faint)] hover:text-[var(--danger-fg)] hover:bg-[var(--raised)] transition-colors"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           </div>
         )}

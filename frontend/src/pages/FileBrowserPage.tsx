@@ -15,6 +15,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import type { FileEntry } from "@/api/types";
 import { StatusBadge } from "@/components/StatusBadge";
+import { DesktopDirectoryAction } from "@/components/DesktopDirectoryAction";
+import { isTauriRuntime } from "@/lib/desktop";
+import { AI_RUNTIME_HINT, useDesktopAiAvailable, useDesktopDirectory } from "@/lib/desktopQueries";
 import { formatBytes, formatDateTime, formatDuration } from "@/lib/format";
 import {
   formatRecordedTime,
@@ -42,6 +45,8 @@ function getInitialGroupMode(): TimeGroupMode {
 }
 
 export function FileBrowserPage() {
+  const directory = useDesktopDirectory("recording");
+  const aiAvailable = useDesktopAiAvailable();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -86,6 +91,7 @@ export function FileBrowserPage() {
         page,
         page_size: 100,
       }),
+    enabled: directory.ready,
     refetchInterval: (query) => {
       const items = query.state.data?.items ?? [];
       const hasActive = items.some(
@@ -413,10 +419,18 @@ export function FileBrowserPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          {directory.path !== undefined && directory.path !== "" && (
+            <DesktopDirectoryAction
+              kind="recording"
+              path={error ? null : directory.path}
+              allowChange
+              onSelected={() => enterDir("")}
+            />
+          )}
           <button
             type="button"
             onClick={() => folderImportMutation.mutate(currentPath)}
-            disabled={folderImportMutation.isPending}
+            disabled={!directory.ready || folderImportMutation.isPending}
             className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--control)] bg-[var(--raised)] px-3 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-50"
           >
             <FolderPlus className="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -433,7 +447,7 @@ export function FileBrowserPage() {
           <button
             type="button"
             onClick={() => batchAnalyzeMutation.mutate(selectedPaths)}
-            disabled={selectedPaths.length === 0 || batchAnalyzeMutation.isPending}
+            disabled={!aiAvailable || selectedPaths.length === 0 || batchAnalyzeMutation.isPending}
             className="h-8 inline-flex items-center gap-1.5 rounded-md bg-[var(--primary-bg)] px-3.5 font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)] disabled:opacity-40 tabular-nums"
           >
             <Sparkles className="h-3.5 w-3.5" />
@@ -442,6 +456,11 @@ export function FileBrowserPage() {
         </div>
       </div>
 
+      {aiAvailable === false && (
+        <p className="rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 py-2 text-xs text-[var(--warn-fg)]">
+          {AI_RUNTIME_HINT}
+        </p>
+      )}
       {banner && (
         <div className="rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-2 text-[13px] text-[var(--warn-fg)] flex items-center justify-between gap-2">
           <span>{banner}</span>
@@ -559,6 +578,7 @@ export function FileBrowserPage() {
 
           <button
             type="button"
+            disabled={!directory.ready}
             onClick={() => refetch()}
             className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-[var(--control)] bg-[var(--raised)] text-[var(--text)] hover:bg-[var(--active)]"
             title="刷新目录"
@@ -570,14 +590,26 @@ export function FileBrowserPage() {
       </div>
 
       <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-        {error ? (
-          <div className="p-6 text-sm text-[var(--danger-fg)]">
-            {error instanceof ApiError
-              ? error.message
-              : "读取录制目录失败，请确认管理员已在设置页面配置有效录制目录。"}
+        {directory.error ? (
+          <div role="alert" className="p-6 text-sm text-[var(--danger-fg)]">{directory.error.message}</div>
+        ) : directory.path === "" ? (
+          <div className="p-6 text-sm text-[var(--muted)] space-y-3">
+            <p>选择存放直播录制文件的文件夹。</p>
+            <DesktopDirectoryAction kind="recording" path={null} />
           </div>
-        ) : isLoading ? (
-          <div className="p-6 text-sm text-[var(--faint)]">正在读取服务端目录...</div>
+        ) : error ? (
+          <div className="p-6 space-y-3 text-sm text-[var(--danger-fg)]">
+            <p>{error instanceof ApiError
+              ? error.message
+              : "读取录制目录失败，请确认管理员已在设置页面配置有效录制目录。"}</p>
+            {isTauriRuntime() ? (
+              <DesktopDirectoryAction kind="recording" path={null} onSelected={() => enterDir("")} />
+            ) : error.message.includes("尚未配置录制目录") && (
+              <Link to="/settings" className="text-[var(--text)] underline">选择录制目录</Link>
+            )}
+          </div>
+        ) : isLoading || !directory.ready ? (
+          <div className="p-6 text-sm text-[var(--faint)]">{isTauriRuntime() ? "正在读取本地目录…" : "正在读取服务端目录..."}</div>
         ) : !data || items.length === 0 ? (
           <div className="p-8 text-center text-sm text-[var(--faint)]">当前目录暂无匹配文件。</div>
         ) : (

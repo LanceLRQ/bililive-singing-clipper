@@ -1,8 +1,9 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, CheckCircle2, FlaskConical, Folder, FolderOpen, RotateCcw, Save, ShieldAlert } from "lucide-react";
+import { ArrowUp, CheckCircle2, ExternalLink, FlaskConical, Folder, FolderOpen, RotateCcw, Save, ShieldAlert } from "lucide-react";
 import { api, ApiError } from "@/api/client";
 import type { SettingsData, TestRecordingPatternResponse } from "@/api/types";
+import { isTauriRuntime, openPathInOs, pickLocalDirectory } from "@/lib/desktop";
 import { RECORDING_PATTERN_PRESETS } from "@/lib/recordingGroup";
 
 function formatSecHint(sec?: number): string {
@@ -14,9 +15,10 @@ function formatSecHint(sec?: number): string {
 }
 
 export function SettingsPage() {
+  const desktop = isTauriRuntime();
   const queryClient = useQueryClient();
 
-  const { data: settings, isLoading } = useQuery({
+  const { data: settings, isLoading, error } = useQuery({
     queryKey: ["settings"],
     queryFn: api.getSettings,
   });
@@ -58,6 +60,21 @@ export function SettingsPage() {
     queryFn: () => api.browseAllowedRoots(pickerKind!, pickerPath),
     enabled: pickerKind !== null && Boolean(settings?.can_manage_paths),
   });
+
+  const chooseDir = async (kind: "recording" | "export") => {
+    if (!desktop) {
+      setPickerKind(kind);
+      setPickerPath(undefined);
+      return;
+    }
+    const field = kind === "recording" ? "recording_dir" : "export_dir";
+    try {
+      const path = await pickLocalDirectory(kind === "recording" ? "选择录制目录" : "选择切片目录", form[field] || undefined);
+      if (path) setForm((prev) => ({ ...prev, [field]: path }));
+    } catch (error) {
+      setMessage({ ok: false, text: String(error) });
+    }
+  };
 
   const validateMutation = useMutation({
     mutationFn: ({ kind, path }: { kind: "recording" | "export"; path: string }) =>
@@ -103,8 +120,12 @@ export function SettingsPage() {
         recording_dir_pattern: form.recording_dir_pattern ?? "",
       };
       if (settings?.can_manage_paths) {
-        payload.recording_dir = form.recording_dir;
-        payload.export_dir = form.export_dir;
+        if (!desktop || form.recording_dir !== (settings.recording_dir ?? "")) {
+          payload.recording_dir = form.recording_dir;
+        }
+        if (!desktop || form.export_dir !== (settings.export_dir ?? "")) {
+          payload.export_dir = form.export_dir;
+        }
       }
       return api.updateSettings(payload);
     },
@@ -140,6 +161,7 @@ export function SettingsPage() {
     saveMutation.mutate();
   };
 
+  if (error) return <div role="alert" className="p-6 text-sm text-[var(--danger-fg)]">{error.message}</div>;
   if (isLoading || !settings) {
     return <div className="p-6 text-sm text-[var(--faint)]">正在加载配置...</div>;
   }
@@ -150,7 +172,9 @@ export function SettingsPage() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">系统设置</h1>
           <p className="text-[13px] text-[var(--faint)] mt-0.5">
-            录制目录（只读源）与切片目录（输出目标）仅限管理员在允许根目录内配置。
+            {desktop
+              ? "在桌面端可直接选择电脑上的任意录制目录（只读）与切片导出目录，配置将永久保存在本地数据库。"
+              : "录制目录（只读源）与切片目录（输出目标）仅限管理员在允许根目录内配置。"}
           </p>
         </div>
       </div>
@@ -179,11 +203,11 @@ export function SettingsPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:items-stretch">
           {settings.can_manage_paths && (
             <section className="lg:col-span-8 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 space-y-4">
-              <h2 className="text-sm font-medium text-[var(--text)]">服务端目录配置</h2>
+              <h2 className="text-sm font-medium text-[var(--text)]">{desktop ? "本地目录配置" : "服务端目录配置"}</h2>
 
               <div className="space-y-1.5">
                 <label className="block text-[13px] font-medium text-[var(--muted)]">
-                  录制目录（只读，允许根：{settings.allowed_recording_roots.join(", ")}）
+                  录制目录（只读{!desktop && `，允许根：${settings.allowed_recording_roots.join(", ")}`}）
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -194,14 +218,21 @@ export function SettingsPage() {
                   />
                   <button
                     type="button"
-                    onClick={() => {
-                      setPickerKind("recording");
-                      setPickerPath(undefined);
-                    }}
+                    onClick={() => void chooseDir("recording")}
                     className="h-9 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--raised)] px-3 text-[13px] text-[var(--text)] hover:bg-[var(--active)]"
                   >
                     <FolderOpen className="h-3.5 w-3.5" /> 选择
                   </button>
+                  {desktop && form.recording_dir && (
+                    <button
+                      type="button"
+                      onClick={() => void openPathInOs(form.recording_dir ?? "").catch((err) => setMessage({ ok: false, text: String(err) }))}
+                      title="在系统文件管理器中打开录制目录"
+                      className="h-9 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--ground)] px-2.5 text-[13px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)]"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" /> 打开
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -219,7 +250,7 @@ export function SettingsPage() {
 
               <div className="space-y-1.5">
                 <label className="block text-[13px] font-medium text-[var(--muted)]">
-                  切片目录（可写，允许根：{settings.allowed_export_roots.join(", ")}）
+                  切片目录（可写{!desktop && `，允许根：${settings.allowed_export_roots.join(", ")}`}）
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -230,14 +261,21 @@ export function SettingsPage() {
                   />
                   <button
                     type="button"
-                    onClick={() => {
-                      setPickerKind("export");
-                      setPickerPath(undefined);
-                    }}
+                    onClick={() => void chooseDir("export")}
                     className="h-9 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--raised)] px-3 text-[13px] text-[var(--text)] hover:bg-[var(--active)]"
                   >
                     <FolderOpen className="h-3.5 w-3.5" /> 选择
                   </button>
+                  {desktop && form.export_dir && (
+                    <button
+                      type="button"
+                      onClick={() => void openPathInOs(form.export_dir ?? "").catch((err) => setMessage({ ok: false, text: String(err) }))}
+                      title="在系统文件管理器中打开切片目录"
+                      className="h-9 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--ground)] px-2.5 text-[13px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)]"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" /> 打开
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -318,9 +356,9 @@ export function SettingsPage() {
               <h2 className="text-sm font-medium text-[var(--text)]">当前计算与工具环境</h2>
               <div className="divide-y divide-[var(--rule)]">
                 <div className="py-2 flex items-center justify-between gap-2">
-                  <span className="text-[var(--muted)]">推理设备</span>
+                  <span className="text-[var(--muted)]">{desktop ? "AI 运行库" : "推理设备"}</span>
                   <span className="text-[var(--text)] uppercase font-medium">
-                    {sys?.active_compute_device ?? "—"}
+                    {desktop && sys ? (sys.ai_runtime_available ? "已就绪" : "未安装") : sys?.active_compute_device ?? "—"}
                   </span>
                 </div>
                 <div className="py-2 flex items-center justify-between gap-2">
@@ -329,12 +367,14 @@ export function SettingsPage() {
                     {sys?.ffmpeg_available ? "已就绪" : "未知"}
                   </span>
                 </div>
-                <div className="py-2 flex items-center justify-between gap-2">
-                  <span className="text-[var(--muted)]">允许录制根</span>
-                  <span className="text-[var(--faint)] truncate max-w-[160px]">
-                    {settings.allowed_recording_roots.join(", ") || "—"}
-                  </span>
-                </div>
+                {!desktop && (
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-[var(--muted)]">允许录制根</span>
+                    <span className="text-[var(--faint)] truncate max-w-[160px]">
+                      {settings.allowed_recording_roots.join(", ") || "—"}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
             {sys?.ffmpeg_version && (
@@ -416,8 +456,9 @@ export function SettingsPage() {
               disabled={!settings.can_manage_paths}
               className="h-9 w-full rounded-md border border-[var(--control)] bg-[var(--ground)] px-3 text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
             >
-              <option value="auto">自动（优先 CUDA GPU，不可用回退 CPU）</option>
+              <option value="auto">{desktop ? "自动（CUDA / Apple MPS 优先，不可用回退 CPU）" : "自动（优先 CUDA GPU，不可用回退 CPU）"}</option>
               <option value="cuda">优先 CUDA GPU</option>
+              {desktop && <option value="mps">优先 Apple Silicon GPU (MPS)</option>}
               <option value="cpu">强制 CPU</option>
             </select>
           </div>

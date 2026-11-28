@@ -144,10 +144,10 @@ export function DashboardPage() {
               </div>
               <div className="flex items-center justify-between py-1.5">
                 <span className="text-[var(--muted)] flex items-center gap-1.5">
-                  <HardDrive className="h-3.5 w-3.5 text-[var(--faint)]" /> Redis 队列
+                  <HardDrive className="h-3.5 w-3.5 text-[var(--faint)]" /> {sys?.task_executor === "local" ? "本地任务队列" : "Redis 队列"}
                 </span>
-                <span className={sys?.redis_ok ? "text-[var(--positive)]" : "text-[var(--warning)]"}>
-                  {sys?.redis_ok ? "已连接" : "未连接"}
+                <span className={sys?.task_executor === "local" || sys?.redis_ok ? "text-[var(--positive)]" : "text-[var(--warning)]"}>
+                  {sys?.task_executor === "local" ? "本地执行" : sys?.redis_ok ? "已连接" : "未连接"}
                 </span>
               </div>
               <div className="flex items-center justify-between py-1.5">
@@ -164,10 +164,10 @@ export function DashboardPage() {
               </div>
               <div className="flex items-center justify-between py-1.5">
                 <span className="text-[var(--muted)] flex items-center gap-1.5">
-                  <Cpu className="h-3.5 w-3.5 text-[var(--faint)]" /> 推理设备
+                  <Cpu className="h-3.5 w-3.5 text-[var(--faint)]" /> {sys?.desktop_mode ? "AI 运行库" : "推理设备"}
                 </span>
                 <span className="text-[var(--text)] uppercase font-medium">
-                  {sys?.active_compute_device ?? "cpu"}
+                  {sys?.desktop_mode ? (sys.ai_runtime_available ? "已就绪" : "未安装") : sys?.active_compute_device ?? "cpu"}
                 </span>
               </div>
             </div>

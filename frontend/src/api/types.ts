@@ -22,6 +22,8 @@ export interface TestRecordingPatternResponse {
 
 export interface SettingsData {
   can_manage_paths: boolean;
+  desktop_mode: boolean;
+  allow_any_local_dirs: boolean;
   recording_dir: string | null;
   export_dir: string | null;
   allowed_recording_roots: string[];
@@ -30,7 +32,7 @@ export interface SettingsData {
   export_naming_template: string;
   export_conflict_policy: "rename" | "overwrite" | "skip";
   ai_model_profile: "smad_plus_ast_selective" | "smad_only" | "smad_plus_ast_full";
-  ai_device_preference: "auto" | "cuda" | "cpu";
+  ai_device_preference: "auto" | "cuda" | "mps" | "cpu";
   auto_clip_min_duration_sec: number;
   auto_clip_max_duration_sec: number;
   recording_filename_pattern: string;
@@ -232,6 +234,9 @@ export interface GpuInfo {
 
 export interface SystemStatus {
   app_name: string;
+  desktop_mode: boolean;
+  task_executor: "local" | "celery";
+  ai_runtime_available: boolean;
   db_ok: boolean;
   redis_ok: boolean;
   ffmpeg_available: boolean;

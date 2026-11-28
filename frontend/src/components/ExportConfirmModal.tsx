@@ -3,6 +3,8 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Scissors, X } from "lucide-react";
 import { api, ApiError } from "@/api/client";
 import type { ExportPreviewRequest } from "@/api/types";
+import { DesktopDirectoryAction } from "@/components/DesktopDirectoryAction";
+import { useDesktopDirectory } from "@/lib/desktopQueries";
 import { formatDuration } from "@/lib/format";
 
 interface ExportConfirmModalProps {
@@ -18,6 +20,7 @@ export function ExportConfirmModal({
   onClose,
   onExportStarted,
 }: ExportConfirmModalProps) {
+  const directory = useDesktopDirectory("export");
   const [exportMode, setExportMode] = useState<"encode" | "copy" | "audio_only">("encode");
   const [videoCodec, setVideoCodec] = useState("h264");
   const [audioCodec, setAudioCodec] = useState("aac");
@@ -39,6 +42,7 @@ export function ExportConfirmModal({
   const { data: preview, isLoading, error } = useQuery({
     queryKey: ["export-preview", projectId, previewPayload],
     queryFn: () => api.previewExport(projectId, previewPayload),
+    enabled: directory.ready,
   });
 
   const exportMutation = useMutation({
@@ -55,6 +59,9 @@ export function ExportConfirmModal({
       setErrorMsg(err instanceof ApiError ? err.message : "提交导出任务失败");
     },
   });
+  const needsDirectory = directory.path !== undefined && (
+    directory.path === "" || error?.message.includes("尚未配置切片目录") || errorMsg?.includes("尚未配置切片目录")
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4">
@@ -75,6 +82,10 @@ export function ExportConfirmModal({
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
+          {directory.error && <p role="alert" className="text-[var(--danger-fg)]">{directory.error.message}</p>}
+          {needsDirectory && (
+            <DesktopDirectoryAction kind="export" path={null} onSelected={() => setErrorMsg(null)} />
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
             <div>
               <label className="block text-[var(--muted)] mb-1">导出模式</label>
@@ -224,7 +235,7 @@ export function ExportConfirmModal({
             </button>
             <button
               type="button"
-              disabled={!preview || preview.items.length === 0 || exportMutation.isPending}
+              disabled={needsDirectory || !directory.ready || !preview || preview.items.length === 0 || exportMutation.isPending}
               onClick={() => exportMutation.mutate()}
               className="h-8 inline-flex items-center gap-1.5 rounded-md bg-[var(--primary-bg)] px-4 font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)] disabled:opacity-40 tabular-nums"
             >

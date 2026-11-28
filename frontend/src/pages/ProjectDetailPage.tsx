@@ -19,6 +19,8 @@ import { ExportConfirmModal } from "@/components/ExportConfirmModal";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StudioTimeline } from "@/components/StudioTimeline";
 import { VideoPlayer } from "@/components/VideoPlayer";
+import { AI_RUNTIME_HINT, useDesktopAiAvailable } from "@/lib/desktopQueries";
+import { resolveStreamUrl } from "@/lib/desktop";
 import { getClipColor } from "@/lib/clipColors";
 import { formatBytes, formatDateTime, formatDuration, formatEta } from "@/lib/format";
 import { useTimelineStore } from "@/store/timelineStore";
@@ -179,6 +181,7 @@ export function ProjectDetailPage() {
     queryKey: ["settings"],
     queryFn: api.getSettings,
   });
+  const aiAvailable = useDesktopAiAvailable();
   const defaultMinSec = appSettings?.auto_clip_min_duration_sec ?? 120;
   const defaultMaxSec = appSettings?.auto_clip_max_duration_sec ?? 300;
 
@@ -543,7 +546,7 @@ export function ProjectDetailPage() {
           {completedRuns.length === 0 ? (
             <button
               type="button"
-              disabled={Boolean(activeRun) || analyzeMutation.isPending}
+              disabled={!aiAvailable || Boolean(activeRun) || analyzeMutation.isPending}
               onClick={() => analyzeMutation.mutate(false)}
               className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 font-medium text-[var(--warn-fg)] hover:bg-[var(--warn-bg-hover)] disabled:opacity-40"
             >
@@ -553,7 +556,7 @@ export function ProjectDetailPage() {
           ) : (
             <button
               type="button"
-              disabled={Boolean(activeRun) || analyzeMutation.isPending}
+              disabled={!aiAvailable || Boolean(activeRun) || analyzeMutation.isPending}
               onClick={() => setShowReanalyzeConfirm(true)}
               className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--control)] bg-[var(--raised)] px-3 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
             >
@@ -619,6 +622,11 @@ export function ProjectDetailPage() {
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
         {/* Left Pane (strictly Video + Multi-track Timeline) */}
         <section className="flex-1 min-w-0 lg:h-full lg:overflow-y-auto p-3.5 space-y-3 bg-[var(--ground)]">
+          {aiAvailable === false && (
+            <p className="rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 py-2 text-xs text-[var(--warn-fg)]">
+              {AI_RUNTIME_HINT}
+            </p>
+          )}
           {notice && (
             <div className="rounded-md border border-[var(--info-border)] bg-[var(--info-bg)] px-3.5 py-2 text-xs text-[var(--info-fg)] flex items-center justify-between gap-2">
               <span>{notice}</span>
@@ -693,7 +701,7 @@ export function ProjectDetailPage() {
             })}
 
           <VideoPlayer
-            streamUrl={`/api/projects/${project.id}/stream`}
+            streamUrl={resolveStreamUrl(project.id)}
             extension={source_file.extension}
             title={project.title}
             fallbackDurationSec={fallbackDurationSec}
@@ -935,6 +943,7 @@ export function ProjectDetailPage() {
               </button>
               <button
                 type="button"
+                disabled={!aiAvailable || Boolean(activeRun) || analyzeMutation.isPending}
                 onClick={() => analyzeMutation.mutate(true)}
                 className="h-8 rounded-md bg-[var(--primary-bg)] px-3.5 font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)]"
               >
