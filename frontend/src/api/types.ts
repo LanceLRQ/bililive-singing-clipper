@@ -1,0 +1,216 @@
+export interface User {
+  id: number;
+  username: string;
+  role: "admin" | "user" | string;
+  is_active: boolean;
+}
+
+export interface SettingsData {
+  can_manage_paths: boolean;
+  recording_dir: string | null;
+  export_dir: string | null;
+  allowed_recording_roots: string[];
+  allowed_export_roots: string[];
+  export_subfolder_mode: "timestamp_group" | "source_video" | "flat";
+  export_naming_template: string;
+  export_conflict_policy: "rename" | "overwrite" | "skip";
+  ai_model_profile: "smad_plus_ast_selective" | "smad_only" | "smad_plus_ast_full";
+  ai_device_preference: "auto" | "cuda" | "cpu";
+}
+
+export interface ValidateDirResponse {
+  valid: boolean;
+  message: string;
+  writable: boolean | null;
+  readable: boolean | null;
+}
+
+export interface DirectoryBrowseResponse {
+  kind: "recording" | "export";
+  roots: string[];
+  current_path: string;
+  parent_path: string | null;
+  directories: { name: string; path: string }[];
+}
+
+export interface BreadcrumbItem {
+  name: string;
+  path: string;
+}
+
+export interface FileEntry {
+  name: string;
+  relative_path: string;
+  entry_type: "dir" | "file";
+  extension: string;
+  size: number;
+  mtime: string;
+  is_supported_media: boolean;
+  project_id: number | null;
+  project_status: string | null;
+  duration_ms: number | null;
+  width: number | null;
+  height: number | null;
+  video_codec: string | null;
+  audio_codec: string | null;
+  last_analyzed_at: string | null;
+  segment_count: number;
+  export_count: number;
+}
+
+export interface FileBrowserResponse {
+  kind: "recordings" | "exports";
+  current_path: string;
+  parent_path: string | null;
+  breadcrumbs: BreadcrumbItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  items: FileEntry[];
+}
+
+export interface SourceFile {
+  id: number;
+  relative_path: string;
+  file_name: string;
+  extension: string;
+  file_size: number;
+  sampled_hash: string | null;
+  hash_algorithm: string | null;
+  duration_ms: number | null;
+  width: number | null;
+  height: number | null;
+  video_codec: string | null;
+  audio_codec: string | null;
+  format_name: string | null;
+  last_probed_at: string | null;
+  file_missing: boolean;
+}
+
+export interface ProjectSummary {
+  id: number;
+  title: string;
+  status: string;
+  relative_path: string;
+  file_name: string;
+  extension: string;
+  file_size: number;
+  duration_ms: number | null;
+  width: number | null;
+  height: number | null;
+  video_codec: string | null;
+  audio_codec: string | null;
+  last_analyzed_at: string | null;
+  last_exported_at: string | null;
+  confirmed_at: string | null;
+  cache_stale_reason: string | null;
+  detection_count: number;
+  edit_segment_count: number;
+  confirmed_segment_count: number;
+  export_job_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BatchProjectResponse {
+  created_count: number;
+  existing_count: number;
+  projects: ProjectSummary[];
+}
+
+export interface ProjectListResponse {
+  total: number;
+  page: number;
+  page_size: number;
+  items: ProjectSummary[];
+}
+
+export interface AnalysisRun {
+  id: number;
+  version: number;
+  model_profile: string;
+  model_names: string[];
+  device_used: string | null;
+  status: string;
+  progress: number;
+  error_message: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export interface DetectionSegment {
+  id: number;
+  segment_index: number;
+  start_ms: number;
+  end_ms: number;
+  label: string;
+  confidence: number;
+  model_name: string;
+  needs_review: boolean;
+}
+
+export interface EditSegment {
+  id: number;
+  source_detection_id: number | null;
+  sort_order: number;
+  title: string;
+  start_ms: number;
+  end_ms: number;
+  label: string;
+  is_manually_modified: boolean;
+  is_confirmed: boolean;
+  is_false_positive: boolean;
+  notes: string | null;
+}
+
+export interface ExportJob {
+  id: number;
+  confirmed_by_user: boolean;
+  output_subfolder: string;
+  export_mode: string;
+  video_codec: string;
+  audio_codec: string;
+  status: string;
+  total_items: number;
+  completed_items: number;
+  failed_items: number;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface ProjectDetail {
+  project: ProjectSummary;
+  source_file: SourceFile;
+  analysis_runs: AnalysisRun[];
+  detection_segments: DetectionSegment[];
+  edit_segments: EditSegment[];
+  export_jobs: ExportJob[];
+}
+
+export interface DashboardSummary {
+  total_projects: number;
+  status_counts: Record<string, number>;
+  recent_projects: ProjectSummary[];
+}
+
+export interface GpuInfo {
+  index: number;
+  name: string;
+  memory_total_mb: number;
+  memory_used_mb: number;
+  memory_free_mb: number;
+  utilization_pct: number;
+}
+
+export interface SystemStatus {
+  app_name: string;
+  db_ok: boolean;
+  redis_ok: boolean;
+  ffmpeg_available: boolean;
+  ffprobe_available: boolean;
+  ffmpeg_version: string | null;
+  gpu_available: boolean;
+  gpus: GpuInfo[];
+  active_compute_device: string;
+}

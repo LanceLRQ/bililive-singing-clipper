@@ -1,0 +1,22 @@
+FROM pytorch/pytorch:2.5.1-cuda12.1-cudnn9-runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ffmpeg libsndfile1 && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY pyproject.toml ./
+RUN pip install --upgrade pip && pip install .
+
+COPY alembic.ini ./
+COPY alembic ./alembic
+COPY app ./app
+
+RUN mkdir -p /data/cache /models
+
+CMD ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "-Q", "ai", "-c", "1", "--loglevel=info"]

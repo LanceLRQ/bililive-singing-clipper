@@ -1,0 +1,105 @@
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user, require_admin
+from app.config import Settings, get_settings
+from app.db.models import User, UserRole
+from app.db.session import get_db
+from app.schemas import (
+    DirectoryBrowseResponse,
+    DirectorySettingsPayload,
+    SettingsOut,
+    ValidateDirRequest,
+    ValidateDirResponse,
+)
+from app.security.path_guard import (
+    PathSecurityError,
+    validate_export_dir,
+    validate_recording_dir,
+)
+from app.services.file_browser import browse_admin_roots
+from app.services.settings_service import get_app_settings, update_app_settings
+
+router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+
+def _format_settings(app_cfg: dict, settings: Settings, is_admin: bool) -> SettingsOut:
+    return SettingsOut(
+        can_manage_paths=is_admin,
+        recording_dir=str(app_cfg["recording_dir"]) if is_admin else None,
+        export_dir=str(app_cfg["export_dir"]) if is_admin else None,
+        allowed_recording_roots=[str(p) for p in settings.recording_roots] if is_admin else [],
+        allowed_export_roots=[str(p) for p in settings.export_roots] if is_admin else [],
+        export_subfolder_mode=str(app_cfg["export_subfolder_mode"]),
+        export_naming_template=str(app_cfg["export_naming_template"]),
+        export_conflict_policy=str(app_cfg["export_conflict_policy"]),
+        ai_model_profile=str(app_cfg["ai_model_profile"]),
+        ai_device_preference=str(app_cfg["ai_device_preference"]),
+    )
+
+
+@router.get("", response_model=SettingsOut)
+def read_settings(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SettingsOut:
+    app_cfg = get_app_settings(db, settings)
+    return _format_settings(app_cfg, settings, current_user.role == UserRole.ADMIN.value)
+
+
+@router.put("", response_model=SettingsOut)
+def save_settings(
+    payload: DirectorySettingsPayload,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SettingsOut:
+    updated = update_app_settings(db, settings, payload, admin_user.id)
+    return _format_settings(updated, settings, is_admin=True)
+
+
+@router.post("/validate-dir", response_model=ValidateDirResponse)
+def validate_directory(
+    payload: ValidateDirRequest,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ValidateDirResponse:
+    app_cfg = get_app_settings(db, settings)
+    try:
+        if payload.kind == "recording":
+            validate_recording_dir(payload.path, settings.recording_roots)
+            return ValidateDirResponse(
+                valid=True,
+                message="录制目录 A 验证通过（路径在允许根目录内且可读）",
+                readable=True,
+            )
+        rec_path = Path(str(app_cfg["recording_dir"])) if app_cfg.get("recording_dir") else None
+        validate_export_dir(payload.path, settings.export_roots, recording_dir=rec_path)
+        return ValidateDirResponse(
+            valid=True,
+            message="切片目录 B 验证通过（路径在允许根目录内且具备写权限）",
+            writable=True,
+        )
+    except PathSecurityError as exc:
+        return ValidateDirResponse(
+            valid=False,
+            message=str(exc),
+            readable=False if payload.kind == "recording" else None,
+            writable=False if payload.kind == "export" else None,
+        )
+
+
+@router.get("/browse-roots", response_model=DirectoryBrowseResponse)
+def browse_roots(
+    kind: Literal["recording", "export"] = Query(...),
+    path: str | None = Query(default=None),
+    _admin: User = Depends(require_admin),
+    settings: Settings = Depends(get_settings),
+) -> DirectoryBrowseResponse:
+    roots = settings.recording_roots if kind == "recording" else settings.export_roots
+    return browse_admin_roots(kind=kind, allowed_roots=roots, target_path=path)

@@ -1,0 +1,257 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class UserOut(BaseModel):
+    id: int
+    username: str
+    role: str
+    is_active: bool
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class AuthResponse(BaseModel):
+    user: UserOut
+
+
+class DirectorySettingsPayload(BaseModel):
+    recording_dir: str | None = None
+    export_dir: str | None = None
+    export_subfolder_mode: Literal["timestamp_group", "source_video", "flat"] | None = None
+    export_naming_template: str | None = Field(default=None, max_length=128)
+    export_conflict_policy: Literal["rename", "overwrite", "skip"] | None = None
+    ai_model_profile: Literal[
+        "smad_plus_ast_selective", "smad_only", "smad_plus_ast_full"
+    ] | None = None
+    ai_device_preference: Literal["auto", "cuda", "cpu"] | None = None
+
+
+class SettingsOut(BaseModel):
+    can_manage_paths: bool
+    recording_dir: str | None = None
+    export_dir: str | None = None
+    allowed_recording_roots: list[str] = Field(default_factory=list)
+    allowed_export_roots: list[str] = Field(default_factory=list)
+    export_subfolder_mode: str
+    export_naming_template: str
+    export_conflict_policy: str
+    ai_model_profile: str
+    ai_device_preference: str
+
+
+class ValidateDirRequest(BaseModel):
+    kind: Literal["recording", "export"]
+    path: str = Field(min_length=1, max_length=1024)
+
+
+class ValidateDirResponse(BaseModel):
+    valid: bool
+    message: str
+    writable: bool | None = None
+    readable: bool | None = None
+
+
+class DirectorySelectNode(BaseModel):
+    name: str
+    path: str
+
+
+class DirectoryBrowseResponse(BaseModel):
+    kind: Literal["recording", "export"]
+    roots: list[str]
+    current_path: str
+    parent_path: str | None
+    directories: list[DirectorySelectNode]
+
+
+class BreadcrumbItem(BaseModel):
+    name: str
+    path: str
+
+
+class FileEntryOut(BaseModel):
+    name: str
+    relative_path: str
+    entry_type: Literal["dir", "file"]
+    extension: str
+    size: int
+    mtime: datetime
+    is_supported_media: bool
+    project_id: int | None = None
+    project_status: str | None = None
+    duration_ms: int | None = None
+    width: int | None = None
+    height: int | None = None
+    video_codec: str | None = None
+    audio_codec: str | None = None
+    last_analyzed_at: datetime | None = None
+    segment_count: int = 0
+    export_count: int = 0
+
+
+class FileBrowserResponse(BaseModel):
+    kind: Literal["recordings", "exports"]
+    current_path: str
+    parent_path: str | None
+    breadcrumbs: list[BreadcrumbItem]
+    total: int
+    page: int
+    page_size: int
+    items: list[FileEntryOut]
+
+
+class ProbeFileRequest(BaseModel):
+    relative_path: str = Field(min_length=1, max_length=1024)
+    compute_hash: bool = True
+
+
+class SourceFileOut(BaseModel):
+    id: int
+    relative_path: str
+    file_name: str
+    extension: str
+    file_size: int
+    sampled_hash: str | None
+    hash_algorithm: str | None
+    duration_ms: int | None
+    width: int | None
+    height: int | None
+    video_codec: str | None
+    audio_codec: str | None
+    format_name: str | None
+    last_probed_at: datetime | None
+    file_missing: bool
+
+
+class CreateProjectsBatchRequest(BaseModel):
+    relative_paths: list[str] = Field(min_length=1, max_length=200)
+
+
+class CreateProjectsFromFolderRequest(BaseModel):
+    folder_path: str = Field(default="", max_length=1024)
+    recursive: bool = False
+
+
+class ProjectSummaryOut(BaseModel):
+    id: int
+    title: str
+    status: str
+    relative_path: str
+    file_name: str
+    extension: str
+    file_size: int
+    duration_ms: int | None
+    width: int | None
+    height: int | None
+    video_codec: str | None
+    audio_codec: str | None
+    last_analyzed_at: datetime | None
+    last_exported_at: datetime | None
+    confirmed_at: datetime | None
+    cache_stale_reason: str | None
+    detection_count: int
+    edit_segment_count: int
+    confirmed_segment_count: int
+    export_job_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class BatchProjectResponse(BaseModel):
+    created_count: int
+    existing_count: int
+    projects: list[ProjectSummaryOut]
+
+
+class ProjectListResponse(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    items: list[ProjectSummaryOut]
+
+
+class AnalysisRunOut(BaseModel):
+    id: int
+    version: int
+    model_profile: str
+    model_names: list[str]
+    device_used: str | None
+    status: str
+    progress: float
+    error_message: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    created_at: datetime
+
+
+class DetectionSegmentOut(BaseModel):
+    id: int
+    segment_index: int
+    start_ms: int
+    end_ms: int
+    label: str
+    confidence: float
+    model_name: str
+    needs_review: bool
+
+
+class EditSegmentOut(BaseModel):
+    id: int
+    source_detection_id: int | None
+    sort_order: int
+    title: str
+    start_ms: int
+    end_ms: int
+    label: str
+    is_manually_modified: bool
+    is_confirmed: bool
+    is_false_positive: bool
+    notes: str | None
+
+
+class ExportJobOut(BaseModel):
+    id: int
+    confirmed_by_user: bool
+    output_subfolder: str
+    export_mode: str
+    video_codec: str
+    audio_codec: str
+    status: str
+    total_items: int
+    completed_items: int
+    failed_items: int
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class ProjectDetailOut(BaseModel):
+    project: ProjectSummaryOut
+    source_file: SourceFileOut
+    analysis_runs: list[AnalysisRunOut]
+    detection_segments: list[DetectionSegmentOut]
+    edit_segments: list[EditSegmentOut]
+    export_jobs: list[ExportJobOut]
+
+
+class DashboardSummaryOut(BaseModel):
+    total_projects: int
+    status_counts: dict[str, int]
+    recent_projects: list[ProjectSummaryOut]
+
+
+class SystemStatusOut(BaseModel):
+    app_name: str
+    db_ok: bool
+    redis_ok: bool
+    ffmpeg_available: bool
+    ffprobe_available: bool
+    ffmpeg_version: str | None
+    gpu_available: bool
+    gpus: list[dict]
+    active_compute_device: str

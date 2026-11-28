@@ -1,0 +1,52 @@
+import redis
+from fastapi import APIRouter, Depends
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user
+from app.config import Settings, get_settings
+from app.db.models import User
+from app.db.session import get_db
+from app.schemas import SystemStatusOut
+from app.services.media_probe import detect_compute_capabilities
+
+router = APIRouter(prefix="/api", tags=["system"])
+
+
+@router.get("/health")
+def healthcheck() -> dict:
+    return {"status": "ok"}
+
+
+@router.get("/system/status", response_model=SystemStatusOut)
+def system_status(
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SystemStatusOut:
+    db_ok = False
+    try:
+        db.execute(text("SELECT 1"))
+        db_ok = True
+    except Exception:
+        db_ok = False
+
+    redis_ok = False
+    try:
+        client = redis.Redis.from_url(settings.redis_url, socket_connect_timeout=1.0)
+        redis_ok = bool(client.ping())
+    except Exception:
+        redis_ok = False
+
+    caps = detect_compute_capabilities()
+    return SystemStatusOut(
+        app_name=settings.app_name,
+        db_ok=db_ok,
+        redis_ok=redis_ok,
+        ffmpeg_available=caps["ffmpeg_available"],
+        ffprobe_available=caps["ffprobe_available"],
+        ffmpeg_version=caps["ffmpeg_version"],
+        gpu_available=caps["gpu_available"],
+        gpus=caps["gpus"],
+        active_compute_device=caps["active_compute_device"],
+    )

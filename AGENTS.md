@@ -2,6 +2,15 @@
 
 部署在 Ubuntu GPU 服务器上的私有 Web 直播歌曲识别与切片系统，用于从长时间直播录制视频中自动识别主播唱歌时间段、网页端预览微调切片区间并在人工确认后批量导出。
 
+## 路径职责
+
+| 路径 | 职责 |
+|---|---|
+| `backend/` | FastAPI 业务接口、SQLAlchemy 10 表模型与 Alembic 迁移、`PathGuard` 路径安全层、Celery 任务入口及 pytest 测试 |
+| `frontend/` | React 19 + TypeScript + Vite + Tailwind CSS 4 深色工作台前端及 Nginx 静态与反代配置 |
+| `docker-compose.yml` | Postgres、Redis、API、FFmpeg Worker、AI Worker 与 Web 网关容器编排 |
+| `docker-compose.gpu.yml` | 在支持的宿主机上为 AI 容器启用 NVIDIA GPU 的 Compose 覆写配置 |
+
 ## 约定
 
 - 软件名称统一为 `bililive-singing-clipper`。
@@ -10,9 +19,18 @@
 - 文件访问与命令安全：录制目录 A（默认只读）与切片目录 B 限制在管理员配置的允许根目录内，禁止路径穿越、软链接越权及覆盖原始录制文件；FFmpeg 参数必须安全构造，严禁直接拼接不可信命令字符串；视频流接口支持权限校验与 HTTP Range 且不暴露服务器绝对路径；不上传任何音视频到第三方服务。
 - 运行与部署：基于 Ubuntu GPU 服务器通过 Docker Compose 部署，优先使用 NVIDIA GPU 推理并在不可用时自动回退 CPU；长视频与音频采用流式或分块处理，不得整文件读入内存。
 
+## 测试
+
+- 后端安全、浏览、项目与迁移测试：`cd backend && uv run pytest -v`
+- 后端代码检查：`cd backend && uv run ruff check app tests`
+- 前端类型检查与构建：`cd frontend && pnpm typecheck && pnpm build`
+
 ## 完成标准
 
-尚未定义检查命令。项目有了之后写在这里。
+以下检查全部通过，改动才算完成：
+- `cd backend && uv run pytest -v && uv run ruff check app tests`
+- `cd frontend && pnpm typecheck && pnpm build`
+- `docker compose --env-file .env.example config -q && docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.gpu.yml config -q`
 
 ## 文档
 
