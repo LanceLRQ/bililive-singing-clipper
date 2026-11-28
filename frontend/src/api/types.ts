@@ -113,6 +113,24 @@ export interface SourceFile {
   file_missing: boolean;
 }
 
+export interface FilePreviewData {
+  relative_path: string;
+  file_name: string;
+  title: string;
+  extension: string;
+  file_size: number;
+  duration_ms: number | null;
+  width: number | null;
+  height: number | null;
+  video_codec: string | null;
+  audio_codec: string | null;
+  format_name: string | null;
+  last_probed_at: string | null;
+  project_id: number | null;
+  project_status: string | null;
+  parsed?: ParsedRecordingMeta | null;
+}
+
 export interface ProjectSummary {
   id: number;
   title: string;

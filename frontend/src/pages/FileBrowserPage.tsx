@@ -6,12 +6,11 @@ import {
   ChevronRight,
   FileVideo,
   Folder,
-  FolderPlus,
   RefreshCw,
   Search,
   Sparkles,
 } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import type { FileEntry } from "@/api/types";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -47,7 +46,6 @@ function getInitialGroupMode(): TimeGroupMode {
 export function FileBrowserPage() {
   const directory = useDesktopDirectory("recording");
   const aiAvailable = useDesktopAiAvailable();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [currentPath, setCurrentPath] = useState("");
@@ -101,56 +99,17 @@ export function FileBrowserPage() {
     },
   });
 
-  const createBatchMutation = useMutation({
-    mutationFn: (paths: string[]) => api.createProjectsBatch(paths),
-    onSuccess: (res) => {
+  const batchAnalyzeMutation = useMutation({
+    mutationFn: (paths: string[]) => api.analyzeFilesBatch(paths, false),
+    onSuccess: (analyzed) => {
       queryClient.invalidateQueries({ queryKey: ["files", "recordings"] });
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard", "summary"] });
       setSelectedPaths([]);
-      setBanner(
-        `已处理 ${res.projects.length} 个项目（新建 ${res.created_count}，复用已有 ${res.existing_count}）。分析或导出需人工进入项目操作。`
-      );
-      if (res.projects.length === 1) {
-        navigate(`/projects/${res.projects[0].id}`);
-      }
-    },
-    onError: (err) => {
-      setBanner(err instanceof ApiError ? err.message : "创建项目失败");
-    },
-  });
-
-  const folderImportMutation = useMutation({
-    mutationFn: (folderPath: string) => api.createProjectsFromFolder(folderPath, false),
-    onSuccess: (res) => {
-      queryClient.invalidateQueries({ queryKey: ["files", "recordings"] });
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
-      setBanner(
-        res.projects.length === 0
-          ? "当前文件夹内没有支持的视频文件。"
-          : `已为文件夹内 ${res.projects.length} 个视频建档（新建 ${res.created_count}，已有 ${res.existing_count}）。`
-      );
-    },
-    onError: (err) => {
-      setBanner(err instanceof ApiError ? err.message : "导入文件夹失败");
-    },
-  });
-
-  const batchAnalyzeMutation = useMutation({
-    mutationFn: async (paths: string[]) => {
-      const created = await api.createProjectsBatch(paths);
-      const ids = created.projects.map((p) => p.id);
-      const analyzed = await api.analyzeBatch(ids, false);
-      return { created, analyzed };
-    },
-    onSuccess: ({ created, analyzed }) => {
-      queryClient.invalidateQueries({ queryKey: ["files", "recordings"] });
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
-      setSelectedPaths([]);
       const queued = analyzed.filter((a) => !a.reused_cache).length;
       const cached = analyzed.filter((a) => a.reused_cache).length;
       setBanner(
-        `已为 ${created.projects.length} 个视频安排识别：新入队 ${queued} 个，复用缓存 ${cached} 个（绝不自动导出）。`
+        `已为 ${analyzed.length} 个视频建档并安排识别：新入队 ${queued} 个，复用缓存 ${cached} 个（绝不自动导出）。`
       );
     },
     onError: (err) => {
@@ -257,6 +216,9 @@ export function FileBrowserPage() {
     const clockLabel = isParsed
       ? formatRecordedTime(parsed?.recorded_at, parsed?.recorded_date, groupMode)
       : "";
+    const targetUrl = item.project_id
+      ? `/projects/${item.project_id}`
+      : `/preview?path=${encodeURIComponent(item.relative_path)}`;
 
     return (
       <tr key={item.relative_path} className="hover:bg-[var(--raised)] transition-colors">
@@ -274,9 +236,19 @@ export function FileBrowserPage() {
         <td className="px-3 py-3 max-w-md">
           <div className="flex items-center gap-2 text-[var(--text)] min-w-0">
             <FileVideo className="h-4 w-4 text-[var(--info-fg)] shrink-0" />
-            <span className="font-medium truncate" title={item.name}>
-              {displayTitle}
-            </span>
+            {item.is_supported_media ? (
+              <Link
+                to={targetUrl}
+                className="font-medium truncate hover:text-[var(--accent)] transition-colors"
+                title={item.name}
+              >
+                {displayTitle}
+              </Link>
+            ) : (
+              <span className="font-medium truncate" title={item.name}>
+                {displayTitle}
+              </span>
+            )}
             {item.extension && (
               <span className="rounded bg-[var(--raised)] border border-[var(--border)] px-1.5 py-0.5 text-[11px] uppercase text-[var(--faint)] shrink-0">
                 {item.extension}
@@ -336,13 +308,12 @@ export function FileBrowserPage() {
                   打开工作区
                 </Link>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => createBatchMutation.mutate([item.relative_path])}
-                  className="rounded bg-[var(--primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)]"
+                <Link
+                  to={targetUrl}
+                  className="inline-block rounded bg-[var(--primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)]"
                 >
-                  建档
-                </button>
+                  预览
+                </Link>
               )}
             </>
           )}
@@ -359,6 +330,9 @@ export function FileBrowserPage() {
     const timeHint = isParsed
       ? formatRecordedTime(parsed?.recorded_at, parsed?.recorded_date, groupMode)
       : formatDateTime(item.mtime);
+    const targetUrl = item.project_id
+      ? `/projects/${item.project_id}`
+      : `/preview?path=${encodeURIComponent(item.relative_path)}`;
 
     return (
       <div key={item.relative_path} className="px-3.5 py-3 flex items-center justify-between gap-3">
@@ -375,7 +349,13 @@ export function FileBrowserPage() {
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-[14px] text-[var(--text)]">
               <FileVideo className="h-4 w-4 text-[var(--info-fg)] shrink-0" />
-              <span className="truncate font-medium">{displayTitle}</span>
+              {item.is_supported_media ? (
+                <Link to={targetUrl} className="truncate font-medium hover:text-[var(--accent)]">
+                  {displayTitle}
+                </Link>
+              ) : (
+                <span className="truncate font-medium">{displayTitle}</span>
+              )}
             </div>
             <div className="text-xs text-[var(--faint)] mt-0.5 tabular-nums pl-6 truncate">
               {timeHint && <span className="mr-1.5 text-[var(--muted)]">{timeHint} ·</span>}
@@ -395,13 +375,12 @@ export function FileBrowserPage() {
                 打开
               </Link>
             ) : (
-              <button
-                type="button"
-                onClick={() => createBatchMutation.mutate([item.relative_path])}
+              <Link
+                to={targetUrl}
                 className="rounded bg-[var(--primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--primary-ink)]"
               >
-                建档
-              </button>
+                预览
+              </Link>
             )}
           </div>
         )}
@@ -427,23 +406,6 @@ export function FileBrowserPage() {
               onSelected={() => enterDir("")}
             />
           )}
-          <button
-            type="button"
-            onClick={() => folderImportMutation.mutate(currentPath)}
-            disabled={!directory.ready || folderImportMutation.isPending}
-            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--control)] bg-[var(--raised)] px-3 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-50"
-          >
-            <FolderPlus className="h-3.5 w-3.5 text-[var(--accent)]" />
-            导入当前文件夹
-          </button>
-          <button
-            type="button"
-            onClick={() => createBatchMutation.mutate(selectedPaths)}
-            disabled={selectedPaths.length === 0 || createBatchMutation.isPending}
-            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--control)] bg-[var(--raised)] px-3 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40 tabular-nums"
-          >
-            打开 / 创建项目 ({selectedPaths.length})
-          </button>
           <button
             type="button"
             onClick={() => batchAnalyzeMutation.mutate(selectedPaths)}

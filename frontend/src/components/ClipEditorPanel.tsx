@@ -22,6 +22,8 @@ interface ClipEditorPanelProps {
   currentTimeSec: number;
   durationSec: number;
   isPreviewing: boolean;
+  disabled?: boolean;
+  disabledReason?: string;
   onSeek: (timeSec: number) => void;
   onPlayRange: (startMs: number, endMs: number) => void;
   onStopPreview: () => void;
@@ -34,6 +36,8 @@ export function ClipEditorPanel({
   currentTimeSec,
   durationSec,
   isPreviewing,
+  disabled = false,
+  disabledReason,
   onSeek,
   onPlayRange,
   onStopPreview,
@@ -91,22 +95,28 @@ export function ClipEditorPanel({
     }
   };
 
-  if (!activeSegment) {
+  if (disabled || !activeSegment) {
     return (
       <div className="h-[396px] shrink-0 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--ground)] p-3.5 space-y-3 text-xs flex flex-col justify-center">
         <div className="flex items-center justify-between border-b border-[var(--border)] pb-2.5">
           <h3 className="text-[13px] font-semibold text-[var(--text)]">剪辑框</h3>
-          <span className="text-[11px] text-[var(--faint)]">未选中区间</span>
+          <span className="text-[11px] text-[var(--faint)]">
+            {disabled ? "需先分析" : "未选中区间"}
+          </span>
         </div>
 
         <div className="py-5 flex flex-col items-center justify-center gap-3 text-center">
           <p className="text-xs text-[var(--faint)] leading-relaxed">
-            在左侧剪辑轨道或下方列表中选择一个区间，或直接从当前播放头创建。
+            {disabled
+              ? disabledReason || "请先完成 AI 识别后启用切片功能。"
+              : "在左侧剪辑轨道或下方列表中选择一个区间，或直接从当前播放头创建。"}
           </p>
           <button
             type="button"
-            disabled={durationMs <= 0}
+            disabled={disabled || durationMs <= 0}
+            title={disabled ? disabledReason : undefined}
             onClick={() => {
+              if (disabled) return;
               const span = Math.min(60_000, Math.max(15_000, Math.round(durationMs * 0.04)));
               const end = Math.min(durationMs, currentMs + span);
               const start = end <= currentMs + 1000 ? Math.max(0, end - span) : currentMs;

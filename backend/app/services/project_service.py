@@ -23,6 +23,7 @@ from app.schemas import (
     DetectionSegmentOut,
     EditSegmentOut,
     ExportJobOut,
+    FilePreviewOut,
     ProjectDetailOut,
     ProjectListResponse,
     ProjectSummaryOut,
@@ -118,6 +119,52 @@ def _build_project_summary(
         parsed=parsed,
         created_at=project.created_at,
         updated_at=project.updated_at,
+    )
+
+
+def get_recording_preview(
+    db: Session,
+    recording_dir: Path,
+    allowed_roots: list[Path],
+    relative_path: str,
+    *,
+    settings: Settings | None = None,
+    recording_rules: CompiledRecordingRules | None = None,
+) -> FilePreviewOut:
+    """Return read-only preview metadata for a recording file without creating a Project."""
+    resolved, safe_rel = resolve_subpath(
+        recording_dir, relative_path, allowed_roots, must_exist=True, require_file=True
+    )
+    ext = resolved.suffix.lower()
+    if ext not in SUPPORTED_VIDEO_EXTENSIONS:
+        raise PathSecurityError(f"Unsupported media format: {ext}", status_code=400)
+
+    stat = resolved.stat()
+    sf = db.scalar(select(SourceFile).where(SourceFile.relative_path == safe_rel))
+    project = (
+        db.scalar(select(Project).where(Project.source_file_id == sf.id))
+        if sf is not None
+        else None
+    )
+    rules = _resolve_recording_rules(db, settings, recording_rules)
+    parsed = rules.parse_file(safe_rel, resolved.name)
+
+    return FilePreviewOut(
+        relative_path=safe_rel,
+        file_name=resolved.name,
+        title=project.title if project is not None else resolved.stem,
+        extension=ext.lstrip("."),
+        file_size=int(stat.st_size),
+        duration_ms=sf.duration_ms if sf is not None else None,
+        width=sf.width if sf is not None else None,
+        height=sf.height if sf is not None else None,
+        video_codec=sf.video_codec if sf is not None else None,
+        audio_codec=sf.audio_codec if sf is not None else None,
+        format_name=sf.format_name if sf is not None else None,
+        last_probed_at=sf.last_probed_at if sf is not None else None,
+        project_id=project.id if project is not None else None,
+        project_status=project.status if project is not None else None,
+        parsed=parsed,
     )
 
 

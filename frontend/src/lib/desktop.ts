@@ -55,6 +55,14 @@ export function resolveStreamUrl(projectId: number): string {
   return `${resolveApiUrl(path)}?access_token=${encodeURIComponent(backend.token)}`;
 }
 
+export function resolvePreviewStreamUrl(relativePath: string): string {
+  const qs = new URLSearchParams({ path: relativePath });
+  if (backend) {
+    qs.set("access_token", backend.token);
+  }
+  return `${resolveApiUrl("/api/files/stream")}?${qs.toString()}`;
+}
+
 export function getDesktopAuthHeaders(initial?: HeadersInit, config = backend): Headers {
   const headers = new Headers(initial);
   if (config && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${config.token}`);

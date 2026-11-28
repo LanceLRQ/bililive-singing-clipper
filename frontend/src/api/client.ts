@@ -12,6 +12,7 @@ import type {
   ExportPreviewRequest,
   ExportPreviewResponse,
   FileBrowserResponse,
+  FilePreviewData,
   ModelsStatusResponse,
   ProjectDetail,
   ProjectListResponse,
@@ -146,6 +147,27 @@ export const api = {
     return request<SourceFile>("/api/files/probe", {
       method: "POST",
       body: JSON.stringify({ relative_path, compute_hash }),
+    });
+  },
+  getFilePreview(relativePath: string) {
+    const qs = new URLSearchParams({ path: relativePath });
+    return request<FilePreviewData>(`/api/files/preview?${qs.toString()}`);
+  },
+  analyzeFile(payload: {
+    relative_path: string;
+    force_reanalyze?: boolean;
+    model_profile?: string;
+    device_preference?: SettingsData["ai_device_preference"];
+  }) {
+    return request<StartAnalysisResponse>("/api/files/analyze", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  analyzeFilesBatch(relative_paths: string[], force_reanalyze = false) {
+    return request<StartAnalysisResponse[]>("/api/files/analyze-batch", {
+      method: "POST",
+      body: JSON.stringify({ relative_paths, force_reanalyze }),
     });
   },
   listProjects(params: { q?: string; status?: string; page?: number; page_size?: number }) {

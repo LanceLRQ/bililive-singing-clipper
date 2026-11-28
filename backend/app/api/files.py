@@ -1,15 +1,31 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_media_user
 from app.config import Settings, get_settings
 from app.db.models import User
 from app.db.session import get_db
-from app.schemas import FileBrowserResponse, ProbeFileRequest, SourceFileOut
+from app.schemas import (
+    AnalyzeFileRequest,
+    AnalyzeFilesBatchRequest,
+    FileBrowserResponse,
+    FilePreviewOut,
+    ProbeFileRequest,
+    SourceFileOut,
+    StartAnalysisResponse,
+)
+from app.security.path_guard import SUPPORTED_VIDEO_EXTENSIONS, PathSecurityError, resolve_subpath
+from app.services.analysis_service import start_project_analysis, to_analysis_run_out
 from app.services.file_browser import list_directory_entries
-from app.services.project_service import probe_source_file
+from app.services.media_stream import stream_video_response
+from app.services.project_service import (
+    delete_project_record,
+    ensure_projects_for_paths,
+    get_recording_preview,
+    probe_source_file,
+)
 from app.services.recording_parser import CompiledRecordingRules
 from app.services.settings_service import (
     get_app_settings,
@@ -121,3 +137,125 @@ def probe_recording_file(
         last_probed_at=sf.last_probed_at,
         file_missing=sf.file_missing,
     )
+
+
+@router.get("/preview", response_model=FilePreviewOut)
+def preview_recording_file(
+    path: str = Query(..., min_length=1, max_length=1024),
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> FilePreviewOut:
+    rec_dir = get_validated_recording_dir(db, settings)
+    return get_recording_preview(
+        db,
+        rec_dir,
+        get_effective_recording_roots(db, settings, rec_dir),
+        path,
+        settings=settings,
+    )
+
+
+@router.api_route("/stream", methods=["GET", "HEAD"])
+def stream_recording_file(
+    request: Request,
+    path: str = Query(..., min_length=1, max_length=1024),
+    _user: User = Depends(get_media_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    rec_dir = get_validated_recording_dir(db, settings)
+    resolved_path, _ = resolve_subpath(
+        rec_dir,
+        path,
+        get_effective_recording_roots(db, settings, rec_dir),
+        must_exist=True,
+        require_file=True,
+    )
+    ext = resolved_path.suffix.lower()
+    if ext not in SUPPORTED_VIDEO_EXTENSIONS:
+        raise PathSecurityError(f"Unsupported media format: {ext}", status_code=400)
+    return stream_video_response(
+        resolved_path,
+        request.headers.get("range"),
+        head_only=request.method == "HEAD",
+    )
+
+
+@router.post("/analyze", response_model=StartAnalysisResponse)
+def analyze_recording_file(
+    payload: AnalyzeFileRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> StartAnalysisResponse:
+    rec_dir = get_validated_recording_dir(db, settings)
+    roots = get_effective_recording_roots(db, settings, rec_dir)
+    batch = ensure_projects_for_paths(
+        db,
+        rec_dir,
+        roots,
+        [payload.relative_path],
+        settings=settings,
+    )
+    created_new = batch.created_count > 0
+    project_id = batch.projects[0].id
+    try:
+        run, reused, msg = start_project_analysis(
+            db,
+            settings,
+            project_id,
+            force_reanalyze=payload.force_reanalyze,
+            model_profile=payload.model_profile,
+            device_preference=payload.device_preference,
+        )
+    except Exception:
+        if created_new:
+            db.rollback()
+            delete_project_record(db, project_id)
+        raise
+
+    return StartAnalysisResponse(
+        project_id=project_id,
+        run=to_analysis_run_out(run),
+        reused_cache=reused,
+        message=msg,
+    )
+
+
+@router.post("/analyze-batch", response_model=list[StartAnalysisResponse])
+def analyze_recording_files_batch(
+    payload: AnalyzeFilesBatchRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> list[StartAnalysisResponse]:
+    rec_dir = get_validated_recording_dir(db, settings)
+    roots = get_effective_recording_roots(db, settings, rec_dir)
+    batch = ensure_projects_for_paths(
+        db,
+        rec_dir,
+        roots,
+        payload.relative_paths,
+        settings=settings,
+    )
+    responses: list[StartAnalysisResponse] = []
+    for proj in batch.projects:
+        try:
+            run, reused, msg = start_project_analysis(
+                db,
+                settings,
+                proj.id,
+                force_reanalyze=payload.force_reanalyze,
+            )
+            responses.append(
+                StartAnalysisResponse(
+                    project_id=proj.id,
+                    run=to_analysis_run_out(run),
+                    reused_cache=reused,
+                    message=msg,
+                )
+            )
+        except ValueError:
+            continue
+    return responses

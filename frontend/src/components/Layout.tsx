@@ -38,7 +38,9 @@ export function Layout({ user }: { user: User }) {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
-  const isStudioRoute = Boolean(useMatch("/projects/:projectId"));
+  const projectMatch = useMatch("/projects/:projectId");
+  const previewMatch = useMatch("/preview");
+  const isStudioRoute = Boolean(projectMatch || previewMatch);
 
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;

@@ -169,6 +169,38 @@ class SourceFileOut(BaseModel):
     file_missing: bool
 
 
+class FilePreviewOut(BaseModel):
+    relative_path: str
+    file_name: str
+    title: str
+    extension: str
+    file_size: int
+    duration_ms: int | None = None
+    width: int | None = None
+    height: int | None = None
+    video_codec: str | None = None
+    audio_codec: str | None = None
+    format_name: str | None = None
+    last_probed_at: datetime | None = None
+    project_id: int | None = None
+    project_status: str | None = None
+    parsed: ParsedRecordingMeta | None = None
+
+
+class AnalyzeFileRequest(BaseModel):
+    relative_path: str = Field(min_length=1, max_length=1024)
+    force_reanalyze: bool = False
+    model_profile: Literal[
+        "smad_plus_ast_selective", "smad_only", "smad_plus_ast_full"
+    ] | None = None
+    device_preference: Literal["auto", "cuda", "mps", "cpu"] | None = None
+
+
+class AnalyzeFilesBatchRequest(BaseModel):
+    relative_paths: list[str] = Field(min_length=1, max_length=100)
+    force_reanalyze: bool = False
+
+
 class CreateProjectsBatchRequest(BaseModel):
     relative_paths: list[str] = Field(min_length=1, max_length=200)
 

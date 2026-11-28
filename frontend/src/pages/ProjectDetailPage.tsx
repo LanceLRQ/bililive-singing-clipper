@@ -10,7 +10,7 @@ import {
   Terminal,
   Trash2,
 } from "lucide-react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { AnalysisCompareModal } from "@/components/AnalysisCompareModal";
 import { ClipEditorPanel } from "@/components/ClipEditorPanel";
@@ -18,20 +18,24 @@ import { ClipRegionList } from "@/components/ClipRegionList";
 import { ExportConfirmModal } from "@/components/ExportConfirmModal";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StudioTimeline } from "@/components/StudioTimeline";
-import { VideoPlayer } from "@/components/VideoPlayer";
+import { VideoPlayer, type VideoPlayerHandle } from "@/components/VideoPlayer";
 import { AI_RUNTIME_HINT, useDesktopAiAvailable } from "@/lib/desktopQueries";
-import { resolveStreamUrl } from "@/lib/desktop";
+import { resolvePreviewStreamUrl, resolveStreamUrl } from "@/lib/desktop";
 import { getClipColor } from "@/lib/clipColors";
 import { formatBytes, formatDateTime, formatDuration, formatEta } from "@/lib/format";
 import { useTimelineStore } from "@/store/timelineStore";
 
 export function ProjectDetailPage() {
-  const { projectId } = useParams<{ projectId: string }>();
-  const id = Number(projectId);
+  const { projectId } = useParams<{ projectId?: string }>();
+  const [searchParams] = useSearchParams();
+  const previewPath = searchParams.get("path")?.trim() ?? "";
+  const id = projectId ? Number(projectId) : NaN;
+  const isProjectMode = Number.isFinite(id) && id > 0;
+  const isPreviewMode = !isProjectMode && Boolean(previewPath);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const playerRef = useRef<VideoPlayerHandle | null>(null);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [mediaDurationSec, setMediaDurationSec] = useState(0);
   const [previewStopMs, setPreviewStopMs] = useState<number | null>(null);
@@ -73,7 +77,7 @@ export function ProjectDetailPage() {
   const { data, isLoading, error, dataUpdatedAt: projectUpdatedAt } = useQuery({
     queryKey: ["project", id],
     queryFn: () => api.getProjectDetail(id),
-    enabled: Number.isFinite(id) && id > 0,
+    enabled: isProjectMode,
     refetchInterval: (query) => {
       const d = query.state.data;
       if (!d) return false;
@@ -95,10 +99,34 @@ export function ProjectDetailPage() {
   const { data: segmentsData, dataUpdatedAt: segmentsUpdatedAt } = useQuery({
     queryKey: ["project", id, "segments"],
     queryFn: () => api.getProjectSegments(id),
-    enabled: Number.isFinite(id) && id > 0,
+    enabled: isProjectMode,
+  });
+
+  const filePreviewQuery = useQuery({
+    queryKey: ["file-preview", previewPath],
+    queryFn: () => api.getFilePreview(previewPath),
+    enabled: isPreviewMode,
   });
 
   useEffect(() => {
+    const existingProjectId = filePreviewQuery.data?.project_id;
+    if (isPreviewMode && existingProjectId) {
+      navigate(`/projects/${existingProjectId}`, { replace: true });
+    }
+  }, [isPreviewMode, filePreviewQuery.data?.project_id, navigate]);
+
+  useEffect(() => {
+    if (!isPreviewMode) return;
+    loadedProjectIdRef.current = null;
+    initFromServer([]);
+    setCurrentTimeSec(0);
+    setMediaDurationSec(0);
+    setPreviewStopMs(null);
+    setNotice(null);
+  }, [isPreviewMode, previewPath, initFromServer]);
+
+  useEffect(() => {
+    if (!isProjectMode) return;
     if (!segmentsData) {
       if (loadedProjectIdRef.current !== null && loadedProjectIdRef.current !== id) {
         initFromServer([]);
@@ -110,10 +138,10 @@ export function ProjectDetailPage() {
       initFromServer(segmentsData.edit_segments);
       loadedProjectIdRef.current = id;
     }
-  }, [id, segmentsData, dirty, initFromServer]);
+  }, [isProjectMode, id, segmentsData, dirty, initFromServer]);
 
   useEffect(() => {
-    if (!data) return;
+    if (!isProjectMode || !data) return;
     const isAnalysisActive =
       ["queued_analysis", "analyzing"].includes(data.project.status) ||
       data.analysis_runs.some((r) => r.status === "queued" || r.status === "running");
@@ -169,12 +197,12 @@ export function ProjectDetailPage() {
       wasExportActive: isExportActive,
       latestCompletedRunId,
     };
-  }, [data, id, queryClient]);
+  }, [isProjectMode, data, id, queryClient]);
 
   const { data: waveform } = useQuery({
     queryKey: ["project", id, "waveform"],
     queryFn: () => api.getProjectWaveform(id),
-    enabled: Number.isFinite(id) && id > 0,
+    enabled: isProjectMode,
   });
 
   const { data: appSettings } = useQuery({
@@ -188,7 +216,7 @@ export function ProjectDetailPage() {
   const { data: taskLogs } = useQuery({
     queryKey: ["project", id, "task-logs"],
     queryFn: () => api.getTaskLogs(id),
-    enabled: Number.isFinite(id) && id > 0,
+    enabled: isProjectMode,
     refetchInterval: () => {
       const status = data?.project.status;
       const activeByStatus = Boolean(
@@ -204,24 +232,42 @@ export function ProjectDetailPage() {
     },
   });
 
+  const activeRun = data?.analysis_runs.find((r) => ["queued", "running"].includes(r.status));
+  const completedRuns = data?.analysis_runs.filter((r) => r.status === "completed") ?? [];
+  const serverEditCount =
+    segmentsData?.edit_segments.length ?? data?.edit_segments.length ?? 0;
+  const clippingEnabled = isProjectMode && (completedRuns.length > 0 || serverEditCount > 0);
+  const clippingDisabledReason = isPreviewMode
+    ? "请先点击「开始 AI 识别」建档并完成分析后启用切片功能"
+    : activeRun
+      ? "AI 识别进行中，完成后自动启用切片功能"
+      : "请先完成 AI 识别后启用切片功能";
+
+  const handleClearPreviewStop = useCallback(() => {
+    setPreviewStopMs(null);
+  }, []);
+
   const handleSeek = useCallback((sec: number) => {
     setPreviewStopMs(null);
-    const el = videoElRef.current;
-    if (!el) return;
-    el.currentTime = Math.max(0, sec);
-    setCurrentTimeSec(el.currentTime);
+    playerRef.current?.seekTo(Math.max(0, sec), { fromUser: true });
   }, []);
 
-  const handlePlayRange = useCallback((startMs: number, endMs: number) => {
-    const el = videoElRef.current;
-    if (!el) return;
-    el.currentTime = Math.max(0, startMs / 1000);
-    setPreviewStopMs(endMs);
-    void el.play();
-  }, []);
+  const handlePlayRange = useCallback(
+    (startMs: number, endMs: number) => {
+      if (!clippingEnabled) return;
+      const player = playerRef.current;
+      if (!player) return;
+      setPreviewStopMs(endMs);
+      player.seekTo(Math.max(0, startMs / 1000), {
+        preservePlaying: true,
+        fromUser: false,
+      });
+    },
+    [clippingEnabled]
+  );
 
   const handleStopPreview = useCallback(() => {
-    videoElRef.current?.pause();
+    playerRef.current?.pause();
     setPreviewStopMs(null);
   }, []);
 
@@ -229,7 +275,7 @@ export function ProjectDetailPage() {
   useEffect(() => {
     if (previewStopMs === null) return;
     if (currentTimeSec * 1000 >= previewStopMs) {
-      videoElRef.current?.pause();
+      playerRef.current?.pause();
       setPreviewStopMs(null);
     }
   }, [currentTimeSec, previewStopMs]);
@@ -237,8 +283,31 @@ export function ProjectDetailPage() {
   const probeMutation = useMutation({
     mutationFn: (relPath: string) => api.probeFile(relPath, true),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["project", id] });
+      if (isProjectMode) {
+        queryClient.invalidateQueries({ queryKey: ["project", id] });
+      }
+      if (isPreviewMode) {
+        queryClient.invalidateQueries({ queryKey: ["file-preview", previewPath] });
+      }
+      queryClient.invalidateQueries({ queryKey: ["files", "recordings"] });
       setNotice("已刷新视频元数据与采样指纹。");
+    },
+    onError: (err) => {
+      setNotice(err instanceof ApiError ? err.message : "读取元数据失败");
+    },
+  });
+
+  const startPreviewAnalysisMutation = useMutation({
+    mutationFn: () => api.analyzeFile({ relative_path: previewPath }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["files", "recordings"] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard", "summary"] });
+      queryClient.invalidateQueries({ queryKey: ["file-preview", previewPath] });
+      navigate(`/projects/${res.project_id}`, { replace: true });
+    },
+    onError: (err) => {
+      setNotice(err instanceof ApiError ? err.message : "建档并启动识别失败");
     },
   });
 
@@ -342,7 +411,7 @@ export function ProjectDetailPage() {
     : -1;
 
   const handleOpenExport = async (targetClientKey?: string) => {
-    if (editItems.length === 0) return;
+    if (!isProjectMode || !clippingEnabled || editItems.length === 0) return;
     const targetIdx = targetClientKey
       ? editItems.findIndex((i) => i.clientKey === targetClientKey)
       : -1;
@@ -389,6 +458,14 @@ export function ProjectDetailPage() {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
+      if (e.key === " ") {
+        e.preventDefault();
+        playerRef.current?.togglePlay();
+        return;
+      }
+
+      if (!clippingEnabled) return;
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -400,14 +477,7 @@ export function ProjectDetailPage() {
         if (dirty) saveSegmentsMutation.mutate();
         return;
       }
-      if (e.key === " ") {
-        e.preventDefault();
-        const el = videoElRef.current;
-        if (el) {
-          if (el.paused) void el.play();
-          else el.pause();
-        }
-      } else if (e.key === "[") {
+      if (e.key === "[") {
         const prev = stepSelection(-1);
         if (prev) handlePlayRange(prev.start_ms, prev.end_ms);
       } else if (e.key === "]") {
@@ -435,6 +505,7 @@ export function ProjectDetailPage() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    clippingEnabled,
     activeSegment,
     currentTimeSec,
     dirty,
@@ -449,11 +520,24 @@ export function ProjectDetailPage() {
     saveSegmentsMutation,
   ]);
 
-  if (isLoading) {
+  if (!isProjectMode && !isPreviewMode) {
+    return (
+      <div className="p-6 space-y-3">
+        <Link to="/files" className="inline-flex items-center gap-1 text-xs text-[var(--accent)]">
+          <ArrowLeft className="h-3.5 w-3.5" /> 返回录制目录
+        </Link>
+        <div className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-surface)] p-4 text-sm text-[var(--danger-fg)]">
+          缺少项目编号或预览文件路径。
+        </div>
+      </div>
+    );
+  }
+
+  if (isProjectMode && isLoading) {
     return <div className="p-6 text-sm text-[var(--muted)]">正在加载项目工作区...</div>;
   }
 
-  if (error || !data) {
+  if (isProjectMode && (error || !data)) {
     return (
       <div className="p-6 space-y-3">
         <Link to="/projects" className="inline-flex items-center gap-1 text-xs text-[var(--accent)]">
@@ -466,22 +550,54 @@ export function ProjectDetailPage() {
     );
   }
 
-  const { project, source_file, analysis_runs, detection_segments, export_jobs } = data;
+  if (isPreviewMode && filePreviewQuery.isLoading) {
+    return <div className="p-6 text-sm text-[var(--muted)]">正在加载视频预览...</div>;
+  }
+
+  if (isPreviewMode && (filePreviewQuery.error || !filePreviewQuery.data)) {
+    return (
+      <div className="p-6 space-y-3">
+        <Link to="/files" className="inline-flex items-center gap-1 text-xs text-[var(--accent)]">
+          <ArrowLeft className="h-3.5 w-3.5" /> 返回录制目录
+        </Link>
+        <div className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-surface)] p-4 text-sm text-[var(--danger-fg)]">
+          未找到该视频文件或无法预览。
+        </div>
+      </div>
+    );
+  }
+
+  const project = isProjectMode ? data!.project : null;
+  const sourceFile = isProjectMode ? data!.source_file : null;
+  const previewData = isPreviewMode ? filePreviewQuery.data! : null;
+  const detectionSegments = data?.detection_segments ?? [];
+  const exportJobs = data?.export_jobs ?? [];
+
   const effectiveDetections =
-    segmentsData && segmentsUpdatedAt > projectUpdatedAt
+    isProjectMode && segmentsData && segmentsUpdatedAt > projectUpdatedAt
       ? segmentsData.detection_segments
-      : detection_segments;
+      : detectionSegments;
 
   const detMaxSec =
     effectiveDetections.length > 0
       ? Math.max(...effectiveDetections.map((d) => d.end_ms)) / 1000
       : 0;
-  const fallbackDurationSec = source_file.duration_ms
-    ? source_file.duration_ms / 1000
-    : detMaxSec;
+  const probedDurationMs = sourceFile?.duration_ms ?? previewData?.duration_ms ?? null;
+  const fallbackDurationSec = probedDurationMs ? probedDurationMs / 1000 : detMaxSec;
   const effectiveDurationSec = mediaDurationSec > 0 ? mediaDurationSec : fallbackDurationSec;
-  const activeRun = analysis_runs.find((r) => ["queued", "running"].includes(r.status));
-  const completedRuns = analysis_runs.filter((r) => r.status === "completed");
+
+  const displayTitle = project
+    ? project.title
+    : previewData!.parsed?.stream_title || previewData!.title;
+  const displayRelativePath = sourceFile ? sourceFile.relative_path : previewData!.relative_path;
+  const displayFileSize = sourceFile ? sourceFile.file_size : previewData!.file_size;
+  const displayWidth = sourceFile ? sourceFile.width : previewData!.width;
+  const displayHeight = sourceFile ? sourceFile.height : previewData!.height;
+  const displayExtension = sourceFile ? sourceFile.extension : previewData!.extension;
+  const displayStatus = project ? project.status : previewData!.project_status;
+  const displayStreamUrl = project
+    ? resolveStreamUrl(project.id)
+    : resolvePreviewStreamUrl(previewPath);
 
   const handleAutoGenerateClips = () => {
     if (!completedRuns[0]) return;
@@ -520,30 +636,40 @@ export function ProjectDetailPage() {
       <header className="shrink-0 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <Link
-            to="/projects"
+            to={isPreviewMode ? "/files" : "/projects"}
             className="h-8 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--ground)] px-2.5 text-xs text-[var(--muted)] hover:text-[var(--text)] hover:border-[var(--control)] shrink-0"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> 分析结果
+            <ArrowLeft className="h-3.5 w-3.5" /> {isPreviewMode ? "录制目录" : "分析结果"}
           </Link>
           <h1
-            title={source_file.relative_path}
+            title={displayRelativePath}
             className="text-[15px] font-semibold text-[var(--text)] truncate max-w-[200px] sm:max-w-[280px] 2xl:max-w-[440px]"
           >
-            {project.title}
+            {displayTitle}
           </h1>
-          <StatusBadge status={project.status} />
+          <StatusBadge status={displayStatus} />
           <span className="hidden md:inline text-xs text-[var(--faint)] tabular-nums whitespace-nowrap">
             {formatDuration(
-              effectiveDurationSec > 0 ? effectiveDurationSec * 1000 : source_file.duration_ms
+              effectiveDurationSec > 0 ? effectiveDurationSec * 1000 : probedDurationMs
             )}{" "}
-            · {formatBytes(source_file.file_size)}
-            {source_file.width && source_file.height ? ` · ${source_file.width}x${source_file.height}` : ""}
-            {project.last_analyzed_at && ` · ${formatDateTime(project.last_analyzed_at)}`}
+            · {formatBytes(displayFileSize)}
+            {displayWidth && displayHeight ? ` · ${displayWidth}x${displayHeight}` : ""}
+            {project?.last_analyzed_at && ` · ${formatDateTime(project.last_analyzed_at)}`}
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs xl:shrink-0">
-          {completedRuns.length === 0 ? (
+          {isPreviewMode ? (
+            <button
+              type="button"
+              disabled={!aiAvailable || startPreviewAnalysisMutation.isPending}
+              onClick={() => startPreviewAnalysisMutation.mutate()}
+              className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 font-medium text-[var(--warn-fg)] hover:bg-[var(--warn-bg-hover)] disabled:opacity-40"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {startPreviewAnalysisMutation.isPending ? "建档并启动识别..." : "开始 AI 识别"}
+            </button>
+          ) : completedRuns.length === 0 ? (
             <button
               type="button"
               disabled={!aiAvailable || Boolean(activeRun) || analyzeMutation.isPending}
@@ -565,7 +691,7 @@ export function ProjectDetailPage() {
             </button>
           )}
 
-          {completedRuns.length >= 2 && (
+          {isProjectMode && completedRuns.length >= 2 && (
             <button
               type="button"
               onClick={() =>
@@ -583,7 +709,7 @@ export function ProjectDetailPage() {
 
           <button
             type="button"
-            onClick={() => probeMutation.mutate(source_file.relative_path)}
+            onClick={() => probeMutation.mutate(displayRelativePath)}
             disabled={probeMutation.isPending}
             className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2.5 text-[var(--text)] hover:bg-[var(--active)]"
           >
@@ -591,24 +717,27 @@ export function ProjectDetailPage() {
             刷新信息
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (
-                window.confirm("确认删除此项目记录？这不会删除磁盘上的原始录制文件。")
-              ) {
-                deleteMutation.mutate();
-              }
-            }}
-            className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2.5 text-[var(--danger-fg)] hover:bg-[var(--danger-bg-hover)]"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            删除记录
-          </button>
+          {isProjectMode && (
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  window.confirm("确认删除此项目记录？这不会删除磁盘上的原始录制文件。")
+                ) {
+                  deleteMutation.mutate();
+                }
+              }}
+              className="h-8 inline-flex items-center gap-1.5 rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2.5 text-[var(--danger-fg)] hover:bg-[var(--danger-bg-hover)]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              删除记录
+            </button>
+          )}
 
           <button
             type="button"
-            disabled={editItems.length === 0 || saveSegmentsMutation.isPending}
+            disabled={!clippingEnabled || editItems.length === 0 || saveSegmentsMutation.isPending}
+            title={!clippingEnabled ? clippingDisabledReason : undefined}
             onClick={() => void handleOpenExport()}
             className="h-8 inline-flex items-center gap-1.5 rounded-md bg-[var(--primary-bg)] px-3.5 font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)] disabled:opacity-40"
           >
@@ -640,7 +769,7 @@ export function ProjectDetailPage() {
             </div>
           )}
 
-          {project.cache_stale_reason && (
+          {project?.cache_stale_reason && (
             <div className="rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-2 text-xs text-[var(--warn-fg)]">
               {project.cache_stale_reason}
             </div>
@@ -671,7 +800,7 @@ export function ProjectDetailPage() {
             </div>
           )}
 
-          {export_jobs
+          {exportJobs
             .filter((j) => j.status === "queued" || j.status === "running")
             .slice(0, 1)
             .map((job) => {
@@ -701,26 +830,28 @@ export function ProjectDetailPage() {
             })}
 
           <VideoPlayer
-            streamUrl={resolveStreamUrl(project.id)}
-            extension={source_file.extension}
-            title={project.title}
+            ref={playerRef}
+            streamUrl={displayStreamUrl}
+            extension={displayExtension}
+            title={displayTitle}
             fallbackDurationSec={fallbackDurationSec}
-            onVideoElement={(el) => {
-              videoElRef.current = el;
-            }}
             onTimeUpdate={setCurrentTimeSec}
             onDurationChange={setMediaDurationSec}
             onPlayStateChange={(playing) => {
               if (!playing) setPreviewStopMs(null);
             }}
+            onUserSeek={handleClearPreviewStop}
           />
 
           <StudioTimeline
             durationSec={effectiveDurationSec}
             currentTimeSec={currentTimeSec}
-            waveform={waveform}
+            waveform={isProjectMode ? waveform : undefined}
             detections={effectiveDetections}
             hasCompletedAnalysis={completedRuns.length > 0}
+            clippingDisabled={!clippingEnabled}
+            clippingDisabledReason={clippingDisabledReason}
+            waveformDisabled={isPreviewMode}
             autoClipMinSec={defaultMinSec}
             autoClipMaxSec={defaultMaxSec}
             onSeek={handleSeek}
@@ -772,7 +903,7 @@ export function ProjectDetailPage() {
                 <Terminal className="h-3.5 w-3.5" />
                 日志
                 <span className="text-[11px] tabular-nums text-[var(--faint)]">
-                  ({(taskLogs ?? []).length})
+                  ({isProjectMode ? (taskLogs ?? []).length : 0})
                 </span>
               </button>
             </div>
@@ -786,6 +917,8 @@ export function ProjectDetailPage() {
                 currentTimeSec={currentTimeSec}
                 durationSec={effectiveDurationSec}
                 isPreviewing={previewStopMs !== null}
+                disabled={!clippingEnabled}
+                disabledReason={clippingDisabledReason}
                 onSeek={handleSeek}
                 onPlayRange={handlePlayRange}
                 onStopPreview={handleStopPreview}
@@ -795,6 +928,8 @@ export function ProjectDetailPage() {
               <ClipRegionList
                 durationSec={effectiveDurationSec}
                 currentTimeSec={currentTimeSec}
+                disabled={!clippingEnabled}
+                disabledReason={clippingDisabledReason}
                 onSeek={handleSeek}
                 onPlayRange={handlePlayRange}
                 onExportSingle={(key) => void handleOpenExport(key)}
@@ -811,13 +946,17 @@ export function ProjectDetailPage() {
                     后台任务日志
                   </span>
                   <span className="text-[11px] text-[var(--faint)] tabular-nums">
-                    {(taskLogs ?? []).length} 条 · 导出 {export_jobs.length} 次
+                    {isProjectMode ? (taskLogs ?? []).length : 0} 条 · 导出 {exportJobs.length} 次
                   </span>
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1.5">
-                  {(taskLogs ?? []).length === 0 ? (
-                    <div className="py-8 text-center text-[var(--faint)]">暂无后台任务日志</div>
+                  {!isProjectMode || (taskLogs ?? []).length === 0 ? (
+                    <div className="py-8 text-center text-[var(--faint)]">
+                      {isPreviewMode
+                        ? "尚未建档，点击「开始 AI 识别」后将记录后台任务日志"
+                        : "暂无后台任务日志"}
+                    </div>
                   ) : (
                     (taskLogs ?? []).map((log) => (
                       <div

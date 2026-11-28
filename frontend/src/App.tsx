@@ -137,6 +137,14 @@ export function App() {
         <Route element={<ProtectedShell />}>
           <Route path="/" element={<DashboardPage />} />
           <Route path="/files" element={<FileBrowserPage />} />
+          <Route
+            path="/preview"
+            element={
+              <Suspense fallback={<div role="status" className="p-6 text-sm text-[var(--faint)]">正在加载工作区…</div>}>
+                <ProjectDetailPage />
+              </Suspense>
+            }
+          />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route
             path="/projects/:projectId"

@@ -91,7 +91,7 @@ export function DashboardPage() {
               <div className="p-6 text-[13px] text-[var(--faint)]">加载中...</div>
             ) : !summary || summary.recent_projects.length === 0 ? (
               <div className="p-8 text-center text-[13px] text-[var(--faint)]">
-                暂无处理项目，请前往「录制目录」选择视频创建项目。
+                暂无分析档案，请前往「录制目录」预览视频并启动 AI 识别。
               </div>
             ) : (
               <div className="divide-y divide-[var(--rule)]">
@@ -122,7 +122,7 @@ export function DashboardPage() {
           <div className="px-4 py-2.5 border-t border-[var(--border)] flex items-center justify-between text-xs text-[var(--faint)] tabular-nums">
             <span>共 {summary?.total_projects ?? 0} 个已建档项目</span>
             <Link to="/files" className="text-[var(--muted)] hover:text-[var(--text)]">
-              前往录制目录新建 →
+              前往录制目录预览 →
             </Link>
           </div>
         </section>

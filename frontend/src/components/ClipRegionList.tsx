@@ -6,6 +6,8 @@ import { useTimelineStore } from "@/store/timelineStore";
 interface ClipRegionListProps {
   durationSec: number;
   currentTimeSec: number;
+  disabled?: boolean;
+  disabledReason?: string;
   onSeek: (timeSec: number) => void;
   onPlayRange: (startMs: number, endMs: number) => void;
   onExportSingle: (clientKey: string) => void;
@@ -16,6 +18,8 @@ interface ClipRegionListProps {
 export function ClipRegionList({
   durationSec,
   currentTimeSec,
+  disabled = false,
+  disabledReason,
   onSeek,
   onPlayRange,
   onExportSingle,
@@ -63,7 +67,8 @@ export function ClipRegionList({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            disabled={durationMs <= 0}
+            disabled={disabled || durationMs <= 0}
+            title={disabled ? disabledReason : undefined}
             onClick={handleAddAtCursor}
             className="h-7 inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
           >
@@ -73,12 +78,13 @@ export function ClipRegionList({
           {items.length > 0 && (
             <button
               type="button"
+              disabled={disabled}
               onClick={() => {
                 if (window.confirm(`确认清空全部 ${items.length} 个剪辑区间？`)) {
                   clearAllSegments();
                 }
               }}
-              className="h-7 rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 text-[var(--danger-fg)] hover:bg-[var(--danger-bg-hover)]"
+              className="h-7 rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 text-[var(--danger-fg)] hover:bg-[var(--danger-bg-hover)] disabled:opacity-40"
             >
               清空
             </button>
@@ -86,7 +92,8 @@ export function ClipRegionList({
 
           <button
             type="button"
-            disabled={items.length === 0 || isSaving}
+            disabled={disabled || items.length === 0 || isSaving}
+            title={disabled ? disabledReason : undefined}
             onClick={onExportAll}
             className="h-7 inline-flex items-center gap-1 rounded-md bg-[var(--primary-bg)] px-2.5 font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)] disabled:opacity-40"
           >
@@ -99,7 +106,9 @@ export function ClipRegionList({
       {/* Region List (flows naturally inside independent right rail scroll) */}
       {items.length === 0 ? (
         <div className="py-6 px-4 text-center text-[var(--faint)] leading-relaxed">
-          暂无剪辑区间。请在左侧剪辑轨道双击或拖拽新建，或使用 AI 自动生成。
+          {disabled
+            ? disabledReason || "请先完成 AI 识别后启用切片功能。"
+            : "暂无剪辑区间。请在左侧剪辑轨道双击或拖拽新建，或使用 AI 自动生成。"}
         </div>
       ) : (
           <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[var(--rule)]">
@@ -133,13 +142,14 @@ export function ClipRegionList({
                   <input
                     type="text"
                     value={seg.title}
+                    disabled={disabled}
                     onClick={(e) => {
                       e.stopPropagation();
                       selectSegment(seg.clientKey, false);
                     }}
                     onChange={(e) => commitUpdate(seg.clientKey, { title: e.target.value })}
                     aria-label={`片段 ${seg.sort_order} 名称`}
-                    className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-medium text-[var(--text)] hover:border-[var(--control)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
+                    className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-medium text-[var(--text)] hover:border-[var(--control)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none disabled:opacity-50"
                   />
 
                   {seg.is_exported && (
@@ -151,6 +161,7 @@ export function ClipRegionList({
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
+                      disabled={disabled}
                       onClick={(e) => {
                         e.stopPropagation();
                         selectSegment(seg.clientKey, false);
@@ -158,12 +169,13 @@ export function ClipRegionList({
                       }}
                       title="试听此区间"
                       aria-label="试听此区间"
-                      className="h-6 w-6 inline-flex items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--accent)] hover:bg-[var(--raised)]"
+                      className="h-6 w-6 inline-flex items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--accent)] hover:bg-[var(--raised)] disabled:opacity-40"
                     >
                       <Play className="h-3 w-3" />
                     </button>
                     <button
                       type="button"
+                      disabled={disabled}
                       onClick={(e) => {
                         e.stopPropagation();
                         selectSegment(seg.clientKey, false);
@@ -171,19 +183,20 @@ export function ClipRegionList({
                       }}
                       title="仅导出此片段"
                       aria-label="仅导出此片段"
-                      className="h-6 w-6 inline-flex items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ok-fg)] hover:bg-[var(--raised)]"
+                      className="h-6 w-6 inline-flex items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ok-fg)] hover:bg-[var(--raised)] disabled:opacity-40"
                     >
                       <Scissors className="h-3 w-3" />
                     </button>
                     <button
                       type="button"
+                      disabled={disabled}
                       onClick={(e) => {
                         e.stopPropagation();
                         deleteSegment(seg.clientKey);
                       }}
                       title="删除此区间"
                       aria-label="删除此区间"
-                      className="h-6 w-6 inline-flex items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--danger-fg)] hover:bg-[var(--raised)]"
+                      className="h-6 w-6 inline-flex items-center justify-center rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--danger-fg)] hover:bg-[var(--raised)] disabled:opacity-40"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>

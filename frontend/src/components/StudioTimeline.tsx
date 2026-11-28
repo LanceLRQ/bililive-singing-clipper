@@ -24,6 +24,9 @@ interface StudioTimelineProps {
   waveform?: WaveformData;
   detections: DetectionSegment[];
   hasCompletedAnalysis: boolean;
+  clippingDisabled?: boolean;
+  clippingDisabledReason?: string;
+  waveformDisabled?: boolean;
   autoClipMinSec?: number;
   autoClipMaxSec?: number;
   onSeek: (timeSec: number) => void;
@@ -70,6 +73,9 @@ export function StudioTimeline({
   waveform,
   detections,
   hasCompletedAnalysis,
+  clippingDisabled = false,
+  clippingDisabledReason,
+  waveformDisabled = false,
   autoClipMinSec = 120,
   autoClipMaxSec = 300,
   onSeek,
@@ -131,6 +137,7 @@ export function StudioTimeline({
   const isBoxCreating = boxCreate !== null;
 
   const canEdit = durationSec > 0;
+  const canClipEdit = canEdit && !clippingDisabled;
   const durationMs = Math.max(1000, Math.round(durationSec * 1000));
   const currentMs = Math.max(0, Math.min(durationMs, Math.round(currentTimeSec * 1000)));
   const activeSegment = items.find((i) => i.clientKey === activeKey) ?? null;
@@ -493,7 +500,7 @@ export function StudioTimeline({
   };
 
   const handleQuickAdd = () => {
-    if (!canEdit) return;
+    if (!canClipEdit) return;
     const defaultDur = Math.min(60_000, Math.max(10_000, Math.round((durationMs / zoom) * 0.12)));
     const end = Math.min(durationMs, currentMs + defaultDur);
     const start = end <= currentMs + 1000 ? Math.max(0, end - defaultDur) : currentMs;
@@ -524,7 +531,8 @@ export function StudioTimeline({
             <button
               type="button"
               onClick={onGenerateWaveform}
-              disabled={isGeneratingWaveform || !canEdit}
+              disabled={isGeneratingWaveform || !canEdit || waveformDisabled}
+              title={waveformDisabled ? "建档并启动 AI 识别后可提取波形" : undefined}
               className="h-7 whitespace-nowrap shrink-0 rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2.5 text-xs text-[var(--warn-fg)] hover:bg-[var(--warn-bg-hover)] disabled:opacity-40"
             >
               {isGeneratingWaveform ? "提取波形..." : "生成波形"}
@@ -690,11 +698,21 @@ export function StudioTimeline({
           {/* Track 4: Dedicated Interactive Manual Clip Track (dedicated top label lane + clean clip lane below) */}
           <div
             ref={clipTrackRef}
-            title="在空白处双击或拖拽框选新增剪辑区间，拖动区间主体平移或边界微调"
+            title={
+              clippingDisabled
+                ? clippingDisabledReason || "请先完成 AI 识别后启用切片功能"
+                : "在空白处双击或拖拽框选新增剪辑区间，拖动区间主体平移或边界微调"
+            }
             onMouseDown={(e) => {
-              if (!canEdit || e.button !== 0 || e.target !== e.currentTarget) return;
+              if (e.button !== 0 || e.target !== e.currentTarget) return;
               const rect = e.currentTarget.getBoundingClientRect();
               const anchorMs = pxToMs(e.clientX - rect.left);
+              if (!canClipEdit) {
+                if (canEdit) {
+                  onSeek(anchorMs / 1000);
+                }
+                return;
+              }
               const nextBox: BoxCreateState = {
                 startX: e.clientX,
                 anchorMs,
@@ -705,7 +723,7 @@ export function StudioTimeline({
               setBoxCreate(nextBox);
             }}
             onDoubleClick={(e) => {
-              if (!canEdit || e.target !== e.currentTarget) return;
+              if (!canClipEdit || e.target !== e.currentTarget) return;
               const rect = e.currentTarget.getBoundingClientRect();
               const clickMs = pxToMs(e.clientX - rect.left);
               const defaultDur = Math.min(
@@ -718,11 +736,18 @@ export function StudioTimeline({
                 addSegment(start, end);
               }
             }}
-            className="relative h-[68px] border-t border-[var(--border)] bg-[var(--track-clip-bg)] cursor-crosshair"
+            className={`relative h-[68px] border-t border-[var(--border)] bg-[var(--track-clip-bg)] ${
+              clippingDisabled ? "cursor-pointer opacity-60" : "cursor-crosshair"
+            }`}
           >
             <div className="sticky left-2 top-1 z-10 inline-flex items-center px-1 text-[11px] leading-none text-[var(--info-fg)] pointer-events-none">
               剪辑轨道
             </div>
+            {clippingDisabled && items.length === 0 && (
+              <div className="pointer-events-none absolute inset-0 top-4 flex items-center justify-center text-xs text-[var(--faint)]">
+                完成 AI 识别后启用切片编辑
+              </div>
+            )}
 
             {/* Drag box-selection preview */}
             {boxCreate?.moved && (
@@ -758,7 +783,7 @@ export function StudioTimeline({
                   key={seg.clientKey}
                   onMouseDown={(e) => {
                     e.stopPropagation();
-                    if (e.button !== 0) return;
+                    if (!canClipEdit || e.button !== 0) return;
                     const multi = e.ctrlKey || e.metaKey || e.shiftKey;
                     selectSegment(seg.clientKey, multi);
                     if (multi) return;
@@ -781,7 +806,9 @@ export function StudioTimeline({
                     backgroundColor: resolvedTheme === "light" ? `${color}38` : `${color}b8`,
                     borderColor: isActive ? "var(--text)" : color,
                   }}
-                  className={`group absolute top-5 bottom-1.5 rounded border cursor-grab active:cursor-grabbing flex items-center px-2 text-xs transition-opacity ${
+                  className={`group absolute top-5 bottom-1.5 rounded border flex items-center px-2 text-xs transition-opacity ${
+                    canClipEdit ? "cursor-grab active:cursor-grabbing" : "cursor-not-allowed opacity-70"
+                  } ${
                     isActive
                       ? "ring-1 ring-[var(--text)] z-10"
                       : isSelected
@@ -793,7 +820,7 @@ export function StudioTimeline({
                   <div
                     onMouseDown={(e) => {
                       e.stopPropagation();
-                      if (e.button !== 0) return;
+                      if (!canClipEdit || e.button !== 0) return;
                       selectSegment(seg.clientKey, false);
                       const nextDrag: ClipDragState = {
                         key: seg.clientKey,
@@ -836,7 +863,7 @@ export function StudioTimeline({
                   <div
                     onMouseDown={(e) => {
                       e.stopPropagation();
-                      if (e.button !== 0) return;
+                      if (!canClipEdit || e.button !== 0) return;
                       selectSegment(seg.clientKey, false);
                       const nextDrag: ClipDragState = {
                         key: seg.clientKey,
@@ -892,7 +919,7 @@ export function StudioTimeline({
       <div className="px-3 py-2 border-t border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-[var(--faint)] shrink-0">当前选区:</span>
-          {activeSegment ? (
+          {!clippingDisabled && activeSegment ? (
             <div className="flex items-center gap-2 min-w-0">
               <span
                 className="inline-block h-2.5 w-2.5 rounded-sm shrink-0"
@@ -924,7 +951,9 @@ export function StudioTimeline({
             </div>
           ) : (
             <span className="text-[var(--faint)] truncate">
-              在剪辑轨道双击或拖拽空白处创建剪辑区间
+              {clippingDisabled
+                ? clippingDisabledReason || "请先完成 AI 识别后启用切片功能"
+                : "在剪辑轨道双击或拖拽空白处创建剪辑区间"}
             </span>
           )}
         </div>
@@ -932,7 +961,7 @@ export function StudioTimeline({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            disabled={!activeSegment || currentMs >= activeSegment.end_ms - 1000}
+            disabled={!canClipEdit || !activeSegment || currentMs >= activeSegment.end_ms - 1000}
             onClick={() => activeSegment && commitUpdate(activeSegment.clientKey, { start_ms: currentMs })}
             className="h-7 whitespace-nowrap rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
             title="将播放头位置设为起点 (I)"
@@ -941,7 +970,7 @@ export function StudioTimeline({
           </button>
           <button
             type="button"
-            disabled={!activeSegment || currentMs <= activeSegment.start_ms + 1000}
+            disabled={!canClipEdit || !activeSegment || currentMs <= activeSegment.start_ms + 1000}
             onClick={() => activeSegment && commitUpdate(activeSegment.clientKey, { end_ms: currentMs })}
             className="h-7 whitespace-nowrap rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
             title="将播放头位置设为终点 (O)"
@@ -950,7 +979,7 @@ export function StudioTimeline({
           </button>
           <button
             type="button"
-            disabled={!canEdit}
+            disabled={!canClipEdit}
             onClick={handleQuickAdd}
             className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
           >
@@ -958,7 +987,7 @@ export function StudioTimeline({
           </button>
           <button
             type="button"
-            disabled={!activeSegment}
+            disabled={!canClipEdit || !activeSegment}
             onClick={() => activeSegment && duplicateSegment(activeSegment.clientKey)}
             className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
           >
@@ -966,7 +995,7 @@ export function StudioTimeline({
           </button>
           <button
             type="button"
-            disabled={!activeSegment}
+            disabled={!canClipEdit || !activeSegment}
             onClick={() => activeSegment && splitAt(activeSegment.clientKey, currentMs)}
             className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
             title="在播放头位置拆分当前区间 (S)"
@@ -975,7 +1004,7 @@ export function StudioTimeline({
           </button>
           <button
             type="button"
-            disabled={selectedKeys.length < 2}
+            disabled={!canClipEdit || selectedKeys.length < 2}
             onClick={() => mergeSelected()}
             className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)] disabled:opacity-40"
             title="按 Ctrl/Cmd 多选多个区间后合并 (M)"
@@ -984,7 +1013,7 @@ export function StudioTimeline({
           </button>
           <button
             type="button"
-            disabled={!activeSegment}
+            disabled={!canClipEdit || !activeSegment}
             onClick={() => activeSegment && deleteSegment(activeSegment.clientKey)}
             className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 text-[var(--danger-fg)] hover:bg-[var(--danger-bg-hover)] disabled:opacity-40"
             title="删除当前区间 (Delete)"
@@ -996,7 +1025,7 @@ export function StudioTimeline({
 
           <button
             type="button"
-            disabled={!hasCompletedAnalysis || isAutoGenerating}
+            disabled={clippingDisabled || !hasCompletedAnalysis || isAutoGenerating}
             onClick={onAutoGenerateClips}
             className="h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2.5 text-[var(--warn-fg)] hover:bg-[var(--warn-bg-hover)] disabled:opacity-40"
             title={`根据 AI 识别出的密集唱歌区（${autoClipMinSec}–${autoClipMaxSec} 秒）自动创建剪辑区间`}
@@ -1009,7 +1038,7 @@ export function StudioTimeline({
 
           <button
             type="button"
-            disabled={past.length === 0}
+            disabled={!canClipEdit || past.length === 0}
             onClick={undo}
             title="撤销 (Ctrl/Cmd+Z)"
             aria-label="撤销"
@@ -1019,7 +1048,7 @@ export function StudioTimeline({
           </button>
           <button
             type="button"
-            disabled={future.length === 0}
+            disabled={!canClipEdit || future.length === 0}
             onClick={redo}
             title="重做 (Ctrl/Cmd+Shift+Z)"
             aria-label="重做"
@@ -1030,10 +1059,10 @@ export function StudioTimeline({
 
           <button
             type="button"
-            disabled={!dirty || isSaving}
+            disabled={!canClipEdit || !dirty || isSaving}
             onClick={onSave}
             className={`h-7 whitespace-nowrap inline-flex items-center gap-1 rounded-md px-2.5 font-medium transition-colors ${
-              dirty
+              dirty && canClipEdit
                 ? "bg-[var(--primary-bg)] text-[var(--primary-ink)] hover:bg-[var(--primary-hover)]"
                 : "border border-[var(--border)] bg-[var(--surface)] text-[var(--faint)]"
             } disabled:opacity-50`}
