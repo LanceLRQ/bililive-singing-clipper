@@ -214,3 +214,11 @@ export interface SystemStatus {
   gpus: GpuInfo[];
   active_compute_device: string;
 }
+
+export interface WaveformData {
+  status: "ready" | "missing" | "queued";
+  window_ms: number;
+  sample_count: number;
+  duration_ms: number;
+  peaks: number[];
+}

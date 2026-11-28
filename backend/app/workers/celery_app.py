@@ -21,5 +21,6 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     task_routes={
         "app.workers.tasks.probe_source_file_task": {"queue": "media"},
+        "app.workers.tasks.generate_waveform_task": {"queue": "media"},
     },
 )

@@ -255,3 +255,12 @@ class SystemStatusOut(BaseModel):
     gpu_available: bool
     gpus: list[dict]
     active_compute_device: str
+
+
+class WaveformResponse(BaseModel):
+    status: Literal["ready", "missing", "queued"]
+    window_ms: int
+    sample_count: int
+    duration_ms: int
+    peaks: list[float]
+

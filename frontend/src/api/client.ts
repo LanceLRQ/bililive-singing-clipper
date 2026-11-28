@@ -10,6 +10,7 @@ import type {
   SystemStatus,
   User,
   ValidateDirResponse,
+  WaveformData,
 } from "@/api/types";
 
 export class ApiError extends Error {
@@ -164,5 +165,13 @@ export const api = {
     const qs = new URLSearchParams({ kind });
     if (path) qs.set("path", path);
     return request<DirectoryBrowseResponse>(`/api/settings/browse-roots?${qs.toString()}`);
+  },
+  getProjectWaveform(projectId: number) {
+    return request<WaveformData>(`/api/projects/${projectId}/waveform`);
+  },
+  generateProjectWaveform(projectId: number, sync = true) {
+    return request<WaveformData>(`/api/projects/${projectId}/waveform?sync=${sync}`, {
+      method: "POST",
+    });
   },
 };

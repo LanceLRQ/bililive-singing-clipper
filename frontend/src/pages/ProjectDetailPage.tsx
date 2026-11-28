@@ -1,8 +1,11 @@
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Cpu, Film, Layers, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeft, Cpu, Layers, RefreshCw, Trash2 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "@/api/client";
 import { StatusBadge } from "@/components/StatusBadge";
+import { VideoPlayer } from "@/components/VideoPlayer";
+import { WaveformPreview } from "@/components/WaveformPreview";
 import { formatBytes, formatDateTime, formatDuration } from "@/lib/format";
 
 export function ProjectDetailPage() {
@@ -11,9 +14,19 @@ export function ProjectDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const [currentTimeSec, setCurrentTimeSec] = useState(0);
+  const [mediaDurationSec, setMediaDurationSec] = useState(0);
+
   const { data, isLoading, error } = useQuery({
     queryKey: ["project", id],
     queryFn: () => api.getProjectDetail(id),
+    enabled: Number.isFinite(id) && id > 0,
+  });
+
+  const { data: waveform } = useQuery({
+    queryKey: ["project", id, "waveform"],
+    queryFn: () => api.getProjectWaveform(id),
     enabled: Number.isFinite(id) && id > 0,
   });
 
@@ -21,6 +34,13 @@ export function ProjectDetailPage() {
     mutationFn: (relPath: string) => api.probeFile(relPath, true),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["project", id] });
+    },
+  });
+
+  const waveformMutation = useMutation({
+    mutationFn: () => api.generateProjectWaveform(id, true),
+    onSuccess: (res) => {
+      queryClient.setQueryData(["project", id, "waveform"], res);
     },
   });
 
@@ -51,6 +71,16 @@ export function ProjectDetailPage() {
 
   const { project, source_file, analysis_runs, detection_segments, edit_segments, export_jobs } =
     data;
+
+  const fallbackDurationSec = source_file.duration_ms ? source_file.duration_ms / 1000 : 0;
+  const effectiveDurationSec = mediaDurationSec > 0 ? mediaDurationSec : fallbackDurationSec;
+
+  const handleSeek = (sec: number) => {
+    const el = videoElRef.current;
+    if (!el) return;
+    el.currentTime = Math.max(0, sec);
+    setCurrentTimeSec(el.currentTime);
+  };
 
   return (
     <div className="space-y-5">
@@ -106,7 +136,9 @@ export function ProjectDetailPage() {
         <div className="rounded-lg border border-[#232838] bg-[#13161f] p-3">
           <div className="text-slate-400">视频时长</div>
           <div className="mt-1 text-sm font-medium tabular-nums text-white">
-            {formatDuration(source_file.duration_ms)}
+            {formatDuration(
+              effectiveDurationSec > 0 ? effectiveDurationSec * 1000 : source_file.duration_ms
+            )}
           </div>
         </div>
         <div className="rounded-lg border border-[#232838] bg-[#13161f] p-3">
@@ -138,13 +170,26 @@ export function ProjectDetailPage() {
         </div>
       </div>
 
-      <section className="rounded-lg border border-[#232838] bg-[#10131b] p-6 text-center space-y-2">
-        <Film className="h-8 w-8 text-slate-500 mx-auto" />
-        <h2 className="text-sm font-medium text-slate-200">视频预览播放器与可视化时间轴</h2>
-        <p className="text-xs text-slate-400 max-w-xl mx-auto">
-          阶段 1 已完成项目元数据与安全路径建档。HTTP Range 视频流播放、音频波形与可拖拽时间轴编辑将于阶段 2–4 接入此工作区；AI 分析与批量切片严格保持两阶段分离。
-        </p>
-      </section>
+      <VideoPlayer
+        streamUrl={`/api/projects/${project.id}/stream`}
+        extension={source_file.extension}
+        title={project.title}
+        fallbackDurationSec={fallbackDurationSec}
+        onVideoElement={(el) => {
+          videoElRef.current = el;
+        }}
+        onTimeUpdate={setCurrentTimeSec}
+        onDurationChange={setMediaDurationSec}
+      />
+
+      <WaveformPreview
+        waveform={waveform}
+        durationSec={effectiveDurationSec}
+        currentTimeSec={currentTimeSec}
+        onSeek={handleSeek}
+        onGenerate={() => waveformMutation.mutate()}
+        isGenerating={waveformMutation.isPending}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="rounded-lg border border-[#232838] bg-[#13161f] p-4 space-y-2">
