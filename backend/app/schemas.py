@@ -21,6 +21,10 @@ class AuthResponse(BaseModel):
 
 
 class DirectorySettingsPayload(BaseModel):
+    onboarding_completed: bool | None = None
+    hf_endpoint: str | None = Field(default=None, max_length=256)
+    ffmpeg_path: str | None = Field(default=None, max_length=1024)
+    ffprobe_path: str | None = Field(default=None, max_length=1024)
     recording_dir: str | None = None
     export_dir: str | None = None
     export_subfolder_mode: Literal["timestamp_group", "source_video", "flat"] | None = None
@@ -37,6 +41,10 @@ class DirectorySettingsPayload(BaseModel):
 
 
 class SettingsOut(BaseModel):
+    onboarding_completed: bool = True
+    hf_endpoint: str = "https://hf-mirror.com"
+    ffmpeg_path: str = ""
+    ffprobe_path: str = ""
     can_manage_paths: bool
     desktop_mode: bool = False
     allow_any_local_dirs: bool = False
@@ -285,6 +293,8 @@ class DashboardSummaryOut(BaseModel):
 
 
 class SystemStatusOut(BaseModel):
+    ffmpeg_path: str | None = None
+    ffprobe_path: str | None = None
     app_name: str
     desktop_mode: bool = False
     task_executor: str = "celery"
@@ -297,6 +307,34 @@ class SystemStatusOut(BaseModel):
     gpu_available: bool
     gpus: list[dict]
     active_compute_device: str
+
+
+class ModelStatusItem(BaseModel):
+    key: str
+    repo_id: str
+    display_name: str
+    role: str
+    required: bool
+    status: Literal["bundled", "cached", "downloading", "missing", "error"]
+    source: Literal["bundled", "cached", "none"]
+    size_bytes: int
+    expected_size_bytes: int
+    progress: float = Field(ge=0, le=1)
+    downloaded_bytes: int
+    local_path: str | None = None
+    error_message: str | None = None
+
+
+class ModelsStatusResponse(BaseModel):
+    models: list[ModelStatusItem]
+    downloading: bool
+    hf_endpoint: str
+    ai_runtime_available: bool
+
+
+class DownloadModelsRequest(BaseModel):
+    model_keys: list[Literal["smad", "ast"]] | None = None
+    hf_endpoint: str | None = Field(default=None, max_length=256)
 
 
 class WaveformResponse(BaseModel):

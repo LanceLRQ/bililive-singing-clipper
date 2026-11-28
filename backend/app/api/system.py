@@ -6,10 +6,21 @@ from app.api.deps import get_current_user, require_admin
 from app.config import Settings, get_settings
 from app.db.models import AnalysisRun, ExportJob, User
 from app.db.session import get_db
-from app.schemas import SystemStatusOut
+from app.schemas import (
+    DirectorySettingsPayload,
+    DownloadModelsRequest,
+    ModelsStatusResponse,
+    SystemStatusOut,
+)
 from app.services.local_runner import get_existing_local_runner, get_local_runner
-from app.services.media_probe import detect_compute_capabilities, read_ai_worker_telemetry
+from app.services.media_probe import (
+    detect_compute_capabilities,
+    get_torch_runtime,
+    read_ai_worker_telemetry,
+)
+from app.services.model_manager import get_model_download_manager
 from app.services.recovery import recover_interrupted_tasks
+from app.services.settings_service import get_app_settings, update_app_settings
 
 router = APIRouter(prefix="/api", tags=["system"])
 
@@ -43,7 +54,7 @@ def system_status(
         except (redis.RedisError, ValueError, OSError):
             redis_ok = False
 
-    caps = detect_compute_capabilities()
+    caps = detect_compute_capabilities(settings)
     gpu_available = bool(caps["gpu_available"])
     gpus = list(caps["gpus"])
     active_compute_device = str(caps["active_compute_device"])
@@ -69,10 +80,76 @@ def system_status(
         ffmpeg_available=caps["ffmpeg_available"],
         ffprobe_available=caps["ffprobe_available"],
         ffmpeg_version=caps["ffmpeg_version"],
+        ffmpeg_path=caps.get("ffmpeg_path") if settings.desktop_mode else None,
+        ffprobe_path=caps.get("ffprobe_path") if settings.desktop_mode else None,
         gpu_available=gpu_available,
         gpus=gpus,
         active_compute_device=active_compute_device,
     )
+
+
+def _models_status(db: Session, settings: Settings) -> dict:
+    app_cfg = get_app_settings(db, settings)
+    result = get_model_download_manager().get_status_snapshot(
+        model_cache_dir=settings.model_cache_dir,
+        bundled_models_dir=settings.bundled_models_dir,
+        hf_endpoint=app_cfg.get("hf_endpoint") or settings.hf_endpoint,
+        ai_runtime_available=get_torch_runtime() is not None,
+    )
+    if not settings.desktop_mode:
+        for model in result["models"]:
+            model["local_path"] = None
+    return result
+
+
+@router.get("/system/models", response_model=ModelsStatusResponse)
+def models_status(
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    return _models_status(db, settings)
+
+
+@router.post("/system/models/download", response_model=ModelsStatusResponse)
+def download_models(
+    payload: DownloadModelsRequest,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    if get_torch_runtime() is None:
+        try:
+            from huggingface_hub import snapshot_download  # noqa: F401
+        except (ImportError, OSError) as exc:
+            raise HTTPException(400, "当前为轻量版或缺少 AI 运行库，无法下载模型") from exc
+
+    if payload.hf_endpoint is None:
+        app_cfg = get_app_settings(db, settings)
+    else:
+        app_cfg = update_app_settings(
+            db, settings, DirectorySettingsPayload(hf_endpoint=payload.hf_endpoint), admin.id,
+        )
+    try:
+        get_model_download_manager().start_download(
+            payload.model_keys,
+            model_cache_dir=settings.model_cache_dir,
+            bundled_models_dir=settings.bundled_models_dir,
+            hf_endpoint=app_cfg.get("hf_endpoint") or settings.hf_endpoint,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return _models_status(db, settings)
+
+
+@router.post("/system/models/cancel", response_model=ModelsStatusResponse)
+def cancel_model_download(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    get_model_download_manager().cancel_download()
+    return _models_status(db, settings)
 
 
 @router.get("/system/active-tasks")
@@ -112,6 +189,7 @@ def shutdown(
     callback = getattr(request.app.state, "shutdown_callback", None)
 
     def stop():
+        get_model_download_manager().cancel_download()
         try:
             get_local_runner().shutdown_and_cancel()
         finally:

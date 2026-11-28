@@ -17,8 +17,9 @@ from app.services.local_runner import (
     get_local_runner,
     reset_shutdown_event,
 )
+from app.services.model_manager import get_model_download_manager
 from app.services.recovery import mark_interrupted_desktop_tasks_failed
-from app.services.settings_service import ensure_default_settings
+from app.services.settings_service import ensure_default_settings, sync_runtime_media_overrides
 from app.services.subprocess_registry import terminate_all_subprocesses
 
 
@@ -31,7 +32,8 @@ def initialize_app_state(cfg: Settings | None = None, session_factory=None) -> N
             return
         bootstrap_admin_user(session, cfg)
         if inspector.has_table("system_settings"):
-            ensure_default_settings(session, cfg)
+            app_cfg = ensure_default_settings(session, cfg)
+            sync_runtime_media_overrides(app_cfg, cfg)
         if cfg.desktop_mode and inspector.has_table("analysis_runs"):
             mark_interrupted_desktop_tasks_failed(session)
 
@@ -54,6 +56,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             yield
         finally:
             try:
+                get_model_download_manager().cancel_download()
                 if cfg.task_executor == "local" and (runner := get_existing_local_runner()):
                     runner.shutdown_and_cancel()
             finally:

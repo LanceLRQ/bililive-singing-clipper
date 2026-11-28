@@ -2,9 +2,12 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from app.config import Settings, get_settings
 from app.services.subprocess_registry import run_media_probe
@@ -13,6 +16,10 @@ AI_TELEMETRY_REDIS_KEY = "bsc:ai_worker_telemetry"
 SAMPLE_CHUNK_BYTES = 256 * 1024
 SAMPLE_SEGMENTS = 8
 SAMPLED_HASH_THRESHOLD = SAMPLE_CHUNK_BYTES * SAMPLE_SEGMENTS
+
+_runtime_lock = threading.Lock()
+_runtime_ffmpeg_path: str = ""
+_runtime_ffprobe_path: str = ""
 
 
 @dataclass(slots=True)
@@ -55,21 +62,57 @@ def compute_sampled_hash(file_path: Path) -> tuple[str, str]:
     return hasher.hexdigest(), "sha256-sampled-8x256k"
 
 
-def _resolve_media_binary(name: str, configured: str) -> str | None:
-    for override in (configured, os.environ.get(f"{name.upper()}_PATH")):
-        if override and os.path.isfile(override) and os.access(override, os.X_OK):
-            return override
+def set_runtime_media_overrides(ffmpeg_path: str = "", ffprobe_path: str = "") -> None:
+    global _runtime_ffmpeg_path, _runtime_ffprobe_path
+    with _runtime_lock:
+        _runtime_ffmpeg_path, _runtime_ffprobe_path = ffmpeg_path, ffprobe_path
+
+
+def _media_filename(name: str) -> str:
+    return f"{name}.exe" if os.name == "nt" else name
+
+
+def validate_media_binary(raw_path: str, tool_name: Literal["ffmpeg", "ffprobe"]) -> Path:
+    candidate = Path(raw_path).absolute()
+    if candidate.is_dir():
+        candidate /= _media_filename(tool_name)
+    if not candidate.is_file():
+        raise ValueError(f"找不到 {tool_name} 可执行文件")
+    if os.name != "nt" and not os.access(candidate, os.X_OK):
+        raise ValueError(f"{tool_name} 文件没有执行权限")
+    try:
+        result = run_media_probe([str(candidate), "-version"], timeout=5)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
+        raise ValueError(f"无法运行 {tool_name} 版本检测，请检查可执行文件") from exc
+    version = (result.stdout.strip() or result.stderr.strip()).lower()
+    if result.returncode or not version.startswith(f"{tool_name} version "):
+        raise ValueError(f"所选文件未返回有效的 {tool_name} 版本信息")
+    return candidate
+
+
+def _resolve_media_binary(
+    name: str, configured: str, settings: Settings | None = None
+) -> str | None:
+    cfg = settings or get_settings()
+    with _runtime_lock:
+        runtime_path = _runtime_ffmpeg_path if name == "ffmpeg" else _runtime_ffprobe_path
+    filename = _media_filename(name)
+    candidates = [runtime_path, configured, os.environ.get(f"{name.upper()}_PATH")]
+    cache_dir = Path(cfg.app_cache_dir)
+    if cfg.desktop_mode and cache_dir != Path("/data/cache"):
+        candidates.append(str(cache_dir.parent / "bin" / filename))
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
     found = shutil.which(name)
     if found:
         return found
     if os.name == "nt":
-        filename = f"{name}.exe"
         directories = [
             Path(os.environ.get("SystemDrive", "C:") + "/ffmpeg/bin"),
             Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "ffmpeg" / "bin",
         ]
     else:
-        filename = name
         directories = [Path(p) for p in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")]
     for directory in directories:
         candidate = directory / filename
@@ -79,11 +122,13 @@ def _resolve_media_binary(name: str, configured: str) -> str | None:
 
 
 def resolve_ffmpeg_bin(settings: Settings | None = None) -> str | None:
-    return _resolve_media_binary("ffmpeg", (settings or get_settings()).ffmpeg_path)
+    cfg = settings or get_settings()
+    return _resolve_media_binary("ffmpeg", cfg.ffmpeg_path, cfg)
 
 
 def resolve_ffprobe_bin(settings: Settings | None = None) -> str | None:
-    return _resolve_media_binary("ffprobe", (settings or get_settings()).ffprobe_path)
+    cfg = settings or get_settings()
+    return _resolve_media_binary("ffprobe", cfg.ffprobe_path, cfg)
 
 
 def probe_video_metadata(file_path: Path) -> ProbeMetadata:
@@ -152,10 +197,18 @@ def probe_video_metadata(file_path: Path) -> ProbeMetadata:
     )
 
 
-def detect_compute_capabilities() -> dict:
+def get_torch_runtime():
+    try:
+        import torch
+    except (ImportError, OSError):
+        return None
+    return torch
+
+
+def detect_compute_capabilities(settings: Settings | None = None) -> dict:
     """Detect ffmpeg/ffprobe and NVIDIA GPU availability without crashing if absent."""
-    ffmpeg_bin = resolve_ffmpeg_bin()
-    ffprobe_bin = resolve_ffprobe_bin()
+    ffmpeg_bin = resolve_ffmpeg_bin(settings)
+    ffprobe_bin = resolve_ffprobe_bin(settings)
     ffmpeg_version: str | None = None
     if ffmpeg_bin:
         ver_proc = run_media_probe([ffmpeg_bin, "-version"], timeout=5)
@@ -188,16 +241,15 @@ def detect_compute_capabilities() -> dict:
                         }
                     )
 
-    try:
-        import torch
-    except (ImportError, OSError):
-        torch = None
+    torch = get_torch_runtime()
     mps = getattr(getattr(torch, "backends", None), "mps", None)
     mps_available = bool(mps and mps.is_available())
     gpu_available = len(gpus) > 0
     return {
         "ffmpeg_available": ffmpeg_bin is not None,
         "ffprobe_available": ffprobe_bin is not None,
+        "ffmpeg_path": ffmpeg_bin,
+        "ffprobe_path": ffprobe_bin,
         "ffmpeg_version": ffmpeg_version,
         "gpu_available": gpu_available,
         "gpus": gpus,

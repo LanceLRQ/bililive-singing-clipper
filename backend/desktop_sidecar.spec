@@ -6,7 +6,7 @@ from PyInstaller.utils.hooks import collect_submodules
 
 backend = Path(SPECPATH)
 with_ai = os.environ.get("BSC_BUILD_WITH_AI") == "1"
-ai_packages = ["torch", "transformers", "librosa", "numpy", "scipy", "safetensors", "huggingface_hub"]
+ai_packages = ["torch", "transformers", "librosa", "numpy", "scipy", "safetensors", "huggingface_hub", "tqdm"]
 excludes = ["PyQt5", "PyQt6", "PySide2", "PySide6", "tkinter", "pytest", "celery", "redis"]
 datas = [(str(backend / "alembic.ini"), ".")]
 for source in (backend / "alembic").rglob("*"):

@@ -35,7 +35,12 @@ router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 
 def _format_settings(app_cfg: dict, settings: Settings, is_admin: bool) -> SettingsOut:
+    show_media_paths = settings.desktop_mode and is_admin
     return SettingsOut(
+        onboarding_completed=app_cfg["onboarding_completed"],
+        hf_endpoint=app_cfg["hf_endpoint"],
+        ffmpeg_path=app_cfg["ffmpeg_path"] if show_media_paths else "",
+        ffprobe_path=app_cfg["ffprobe_path"] if show_media_paths else "",
         can_manage_paths=is_admin,
         desktop_mode=settings.desktop_mode,
         allow_any_local_dirs=settings.allow_any_local_dirs,

@@ -191,7 +191,7 @@ def test_system_status_overlays_ai_worker_gpu_telemetry(admin_client, monkeypatc
     monkeypatch.setattr(
         system_api,
         "detect_compute_capabilities",
-        lambda: {
+        lambda _settings: {
             "ffmpeg_available": True,
             "ffprobe_available": True,
             "ffmpeg_version": "ffmpeg version 7.0",

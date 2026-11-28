@@ -1,11 +1,12 @@
 import math
-import os
 from pathlib import Path
 from typing import Any
 
+from app.ai.adapters import load_audio_model
 from app.ai.types import ModelUnavailableError, WindowPrediction
+from app.services.model_manager import MODEL_SPECS
 
-AST_MODEL_ID = "MIT/ast-finetuned-audioset-10-10-0.4593"
+AST_MODEL_ID = MODEL_SPECS["ast"].repo_id
 
 SINGING_LABELS = frozenset(
     {
@@ -64,11 +65,13 @@ class AstAudioSetAdapter:
         model_id: str = AST_MODEL_ID,
         model_cache_dir: str | Path = "/models",
         hf_endpoint: str | None = None,
+        bundled_models_dir: str | Path | None = None,
         batch_size: int = 4,
     ) -> None:
         self.model_id = model_id
         self.model_cache_dir = Path(model_cache_dir)
         self.hf_endpoint = hf_endpoint
+        self.bundled_models_dir = bundled_models_dir
         self.batch_size = batch_size
         self._feature_extractor: Any = None
         self._model: Any = None
@@ -78,29 +81,28 @@ class AstAudioSetAdapter:
         try:
             import numpy as np
             import torch
-            from transformers import ASTFeatureExtractor, ASTForAudioClassification
+
+            dtype = torch.float16 if device.startswith("cuda") else torch.float32
+            if self._feature_extractor is None or self._model is None:
+                def load(source, **options):
+                    from transformers import ASTFeatureExtractor, ASTForAudioClassification
+
+                    extractor = ASTFeatureExtractor.from_pretrained(
+                        source, **options,
+                    )
+                    model = ASTForAudioClassification.from_pretrained(
+                        source, torch_dtype=dtype, **options,
+                    )
+                    return extractor, model.eval()
+
+                self._feature_extractor, self._model = load_audio_model(
+                    self.model_id, self.model_cache_dir, self.bundled_models_dir,
+                    self.hf_endpoint, load,
+                )
         except ImportError as exc:
             raise ModelUnavailableError(
                 "PyTorch / Transformers AST runtime is not installed in this environment"
             ) from exc
-
-        if self.hf_endpoint:
-            os.environ.setdefault("HF_ENDPOINT", self.hf_endpoint)
-        cache_dir = str(self.model_cache_dir / "huggingface")
-        Path(cache_dir).mkdir(parents=True, exist_ok=True)
-
-        dtype = torch.float16 if device.startswith("cuda") else torch.float32
-        if self._feature_extractor is None or self._model is None:
-            self._feature_extractor = ASTFeatureExtractor.from_pretrained(
-                self.model_id,
-                cache_dir=cache_dir,
-            )
-            self._model = ASTForAudioClassification.from_pretrained(
-                self.model_id,
-                cache_dir=cache_dir,
-                torch_dtype=dtype,
-            ).eval()
-            self._loaded_device = None
 
         if self._loaded_device != device:
             self._model = self._model.to(device=device, dtype=dtype)

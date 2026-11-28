@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     default_export_dir: str = "/data/exports"
     app_cache_dir: str = "/data/cache"
     model_cache_dir: str = "/models"
+    bundled_models_dir: str = ""
 
     ai_device: str = "auto"
     ai_model_profile: str = "smad_plus_ast_selective"

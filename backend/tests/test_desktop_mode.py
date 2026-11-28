@@ -445,7 +445,7 @@ def test_videotoolbox_parameters_and_cpu_retry(monkeypatch, tmp_path, codec, pre
         return name.endswith("_videotoolbox")
 
     monkeypatch.setattr(ffmpeg_exporter, "_encoder_really_available", encoder_available)
-    monkeypatch.setattr(ffmpeg_exporter.shutil, "which", lambda _: "ffmpeg")
+    monkeypatch.setattr(media_probe, "resolve_ffmpeg_bin", lambda: "ffmpeg")
     src, out = tmp_path / "src.mp4", tmp_path / "out.mp4"
     params = {"start_ms": 0, "end_ms": 2000, "video_codec": codec}
     args = ffmpeg_exporter.build_ffmpeg_clip_args("ffmpeg", src, out, **params)
@@ -541,8 +541,8 @@ def test_media_binary_lookup_and_optional_devices(monkeypatch, tmp_path):
     assert ffmpeg_exporter._resolve_ffmpeg_binary() == str(custom)
     monkeypatch.setenv("FFPROBE_PATH", str(tmp_path / "missing"))
     assert media_probe.resolve_ffprobe_bin() == "from-path"
-    monkeypatch.setattr(media_probe, "resolve_ffmpeg_bin", lambda: None)
-    monkeypatch.setattr(media_probe, "resolve_ffprobe_bin", lambda: None)
+    monkeypatch.setattr(media_probe, "resolve_ffmpeg_bin", lambda cfg: None)
+    monkeypatch.setattr(media_probe, "resolve_ffprobe_bin", lambda cfg: None)
     monkeypatch.setattr(media_probe.shutil, "which", lambda _: None)
     monkeypatch.setitem(sys.modules, "torch", None)
     caps = media_probe.detect_compute_capabilities()

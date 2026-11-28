@@ -1,7 +1,5 @@
-import os
 import queue
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -59,9 +57,7 @@ def dedup_output_path(target: Path) -> Path:
 
 
 def _resolve_ffmpeg_binary() -> str | None:
-    return (
-        os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg") or media_probe.resolve_ffmpeg_bin()
-    )
+    return media_probe.resolve_ffmpeg_bin()
 
 
 def _encoder_really_available(ffmpeg_bin: str, encoder: str) -> bool:

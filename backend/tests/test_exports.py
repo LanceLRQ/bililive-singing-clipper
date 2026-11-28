@@ -451,7 +451,7 @@ def test_execute_ffmpeg_clip_three_tier_fallback_and_cancel(monkeypatch, tmp_pat
 
     from app.services import ffmpeg_exporter
 
-    monkeypatch.setattr(ffmpeg_exporter.shutil, "which", lambda _name: "ffmpeg")
+    monkeypatch.setattr(ffmpeg_exporter.media_probe, "resolve_ffmpeg_bin", lambda: "ffmpeg")
     monkeypatch.setattr(
         ffmpeg_exporter,
         "_encoder_really_available",

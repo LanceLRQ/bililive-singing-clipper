@@ -80,6 +80,7 @@ def main() -> None:
     parser.add_argument("--parent-pid", type=int)
     parser.add_argument("--ffmpeg-path")
     parser.add_argument("--ffprobe-path")
+    parser.add_argument("--bundled-models-dir")
     parser.add_argument("--no-stdin-watchdog", action="store_true")
     args = parser.parse_args()
     if not os.environ.get("DESKTOP_AUTH_TOKEN", "").strip():
@@ -111,6 +112,13 @@ def main() -> None:
         os.environ.setdefault(name, value)
     if args.ffmpeg_path:
         os.environ["FFMPEG_PATH"] = args.ffmpeg_path
+    if args.bundled_models_dir:
+        os.environ["BUNDLED_MODELS_DIR"] = args.bundled_models_dir
+    elif getattr(sys, "frozen", False):
+        # 本地便携包将 models 与 sidecar 安装在同一资源目录。
+        bundled = Path(sys.executable).parent.parent / "models"
+        if bundled.is_dir():
+            os.environ.setdefault("BUNDLED_MODELS_DIR", str(bundled))
     if args.ffprobe_path:
         os.environ["FFPROBE_PATH"] = args.ffprobe_path
 
@@ -125,6 +133,7 @@ def main() -> None:
 
     from app.main import create_app
     from app.services.local_runner import get_local_runner
+    from app.services.model_manager import get_model_download_manager
     from app.services.subprocess_registry import terminate_all_subprocesses
 
     app = create_app()
@@ -166,6 +175,7 @@ def main() -> None:
         if not arm_exit_deadline():
             return
         logger.info("桌面宿主已退出 (%s)", reason)
+        get_model_download_manager().cancel_download()
         try:
             get_local_runner().shutdown_and_cancel()
         finally:

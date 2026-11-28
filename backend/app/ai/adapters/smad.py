@@ -1,11 +1,12 @@
 import math
-import os
 from pathlib import Path
 from typing import Any
 
+from app.ai.adapters import load_audio_model
 from app.ai.types import ModelUnavailableError, WindowPrediction
+from app.services.model_manager import MODEL_SPECS
 
-SMAD_MODEL_ID = "duclvQ/smad"
+SMAD_MODEL_ID = MODEL_SPECS["smad"].repo_id
 
 
 class SmadAdapter:
@@ -22,11 +23,13 @@ class SmadAdapter:
         model_id: str = SMAD_MODEL_ID,
         model_cache_dir: str | Path = "/models",
         hf_endpoint: str | None = None,
+        bundled_models_dir: str | Path | None = None,
         batch_size: int = 32,
     ) -> None:
         self.model_id = model_id
         self.model_cache_dir = Path(model_cache_dir)
         self.hf_endpoint = hf_endpoint
+        self.bundled_models_dir = bundled_models_dir
         self.batch_size = batch_size
         self._feature_extractor: Any = None
         self._model: Any = None
@@ -36,29 +39,27 @@ class SmadAdapter:
         try:
             import numpy as np
             import torch
-            from transformers import AutoFeatureExtractor, AutoModelForAudioClassification
+
+            if self._feature_extractor is None or self._model is None:
+                def load(source, **options):
+                    from transformers import AutoFeatureExtractor, AutoModelForAudioClassification
+
+                    extractor = AutoFeatureExtractor.from_pretrained(
+                        source, trust_remote_code=True, **options,
+                    )
+                    model = AutoModelForAudioClassification.from_pretrained(
+                        source, trust_remote_code=True, **options,
+                    )
+                    return extractor, model.eval()
+
+                self._feature_extractor, self._model = load_audio_model(
+                    self.model_id, self.model_cache_dir, self.bundled_models_dir,
+                    self.hf_endpoint, load,
+                )
         except ImportError as exc:
             raise ModelUnavailableError(
                 "PyTorch / Transformers AI runtime is not installed in this environment"
             ) from exc
-
-        if self.hf_endpoint:
-            os.environ.setdefault("HF_ENDPOINT", self.hf_endpoint)
-        cache_dir = str(self.model_cache_dir / "huggingface")
-        Path(cache_dir).mkdir(parents=True, exist_ok=True)
-
-        if self._feature_extractor is None or self._model is None:
-            self._feature_extractor = AutoFeatureExtractor.from_pretrained(
-                self.model_id,
-                trust_remote_code=True,
-                cache_dir=cache_dir,
-            )
-            self._model = AutoModelForAudioClassification.from_pretrained(
-                self.model_id,
-                trust_remote_code=True,
-                cache_dir=cache_dir,
-            ).eval()
-            self._loaded_device = None
 
         if self._loaded_device != device:
             if device == "mps":

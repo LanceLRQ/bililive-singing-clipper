@@ -116,6 +116,7 @@ def run_chunked_analysis(
     device_preference: str = "auto",
     model_cache_dir: str | Path = "/models",
     hf_endpoint: str | None = None,
+    bundled_models_dir: str | Path | None = None,
     chunk_sec: int = DEFAULT_CHUNK_SEC,
     checkpoint: dict | None = None,
     on_chunk_progress: Callable[[int, int, dict], None] | None = None,
@@ -135,12 +136,14 @@ def run_chunked_analysis(
 
     if smad_adapter is None:
         smad_adapter = SmadAdapter(
-            model_cache_dir=model_cache_dir, hf_endpoint=hf_endpoint
+            model_cache_dir=model_cache_dir, hf_endpoint=hf_endpoint,
+            bundled_models_dir=bundled_models_dir,
         )
     use_ast = model_profile in ("smad_plus_ast_selective", "smad_plus_ast_full")
     if use_ast and ast_adapter is None:
         ast_adapter = AstAudioSetAdapter(
-            model_cache_dir=model_cache_dir, hf_endpoint=hf_endpoint
+            model_cache_dir=model_cache_dir, hf_endpoint=hf_endpoint,
+            bundled_models_dir=bundled_models_dir,
         )
 
     cp = dict(checkpoint or {})

@@ -1,3 +1,4 @@
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,8 @@ from app.security.path_guard import (
     validate_export_dir,
     validate_recording_dir,
 )
+from app.services.media_probe import set_runtime_media_overrides, validate_media_binary
+from app.services.model_manager import normalize_hf_endpoint
 from app.services.recording_parser import (
     DEFAULT_RECORDING_DIR_PATTERN,
     DEFAULT_RECORDING_FILENAME_PATTERN,
@@ -52,6 +55,10 @@ def get_effective_export_roots(
 
 def default_app_settings(settings: Settings) -> dict[str, Any]:
     return {
+        "onboarding_completed": not settings.desktop_mode,
+        "hf_endpoint": settings.hf_endpoint,
+        "ffmpeg_path": "",
+        "ffprobe_path": "",
         "recording_dir": settings.default_recording_dir,
         "export_dir": settings.default_export_dir,
         "export_subfolder_mode": "timestamp_group",
@@ -74,7 +81,20 @@ def get_app_settings(db: Session, settings: Settings) -> dict[str, Any]:
         for key, value in row.value.items():
             if value is not None:
                 merged[key] = value
+        if not settings.desktop_mode:
+            merged["onboarding_completed"] = True
+        elif "onboarding_completed" not in row.value:
+            merged["onboarding_completed"] = all(
+                str(row.value.get(key) or "").strip() for key in ("recording_dir", "export_dir")
+            )
     return merged
+
+
+def sync_runtime_media_overrides(app_cfg: dict[str, Any], settings: Settings) -> None:
+    if settings.desktop_mode:
+        set_runtime_media_overrides(
+            str(app_cfg.get("ffmpeg_path") or ""), str(app_cfg.get("ffprobe_path") or "")
+        )
 
 
 def ensure_default_settings(db: Session, settings: Settings) -> dict[str, Any]:
@@ -96,6 +116,11 @@ def update_app_settings(
     """Validate directory boundaries and persist updated settings."""
     previous = get_app_settings(db, settings)
     current = previous.copy()
+
+    if not settings.desktop_mode and (payload.ffmpeg_path or payload.ffprobe_path):
+        raise HTTPException(403, "仅桌面模式支持自定义 FFmpeg 路径")
+    if settings.desktop_mode and payload.onboarding_completed is not None:
+        current["onboarding_completed"] = payload.onboarding_completed
 
     target_rec_str = (
         payload.recording_dir.strip()
@@ -161,6 +186,26 @@ def update_app_settings(
             )
 
     try:
+        if payload.hf_endpoint is not None:
+            current["hf_endpoint"] = normalize_hf_endpoint(
+                payload.hf_endpoint, default=settings.hf_endpoint
+            )
+        if payload.ffmpeg_path is not None:
+            current["ffmpeg_path"] = ""
+            if payload.ffmpeg_path:
+                ffmpeg = validate_media_binary(payload.ffmpeg_path, "ffmpeg")
+                current["ffmpeg_path"] = str(ffmpeg)
+                if payload.ffprobe_path is None and (
+                    Path(payload.ffmpeg_path).is_dir() or not current["ffprobe_path"]
+                ):
+                    with suppress(ValueError):
+                        probe = validate_media_binary(str(ffmpeg.parent), "ffprobe")
+                        current["ffprobe_path"] = str(probe)
+        if payload.ffprobe_path is not None:
+            current["ffprobe_path"] = (
+                str(validate_media_binary(payload.ffprobe_path, "ffprobe"))
+                if payload.ffprobe_path else ""
+            )
         validate_regex_pattern(
             str(current.get("recording_filename_pattern") or ""), field_label="文件名解析"
         )
@@ -189,6 +234,7 @@ def update_app_settings(
         row.value = dict(current)
         row.updated_by = user_id
     db.commit()
+    sync_runtime_media_overrides(current, settings)
     return current
 
 
