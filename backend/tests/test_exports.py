@@ -184,3 +184,168 @@ def test_confirmed_end_to_end_exports_for_mp4_flv_mkv_and_audio(
 
             retried = retry_export_job(db, settings, job_cancel.id, run_inline=True)
             assert retried.status == "completed"
+
+
+def test_parse_ffmpeg_progress_fields_and_eta():
+    from app.services.ffmpeg_exporter import parse_ffmpeg_progress_fields
+
+    # Prefers out_time_us and speed when present
+    pct, eta, speed, processed_ms = parse_ffmpeg_progress_fields(
+        {
+            "out_time_us": "30000000",
+            "out_time_ms": "30000000",
+            "out_time": "00:00:30.000000",
+            "speed": "2.0x",
+            "progress": "continue",
+        },
+        target_duration_ms=120_000,
+    )
+    assert pct == 0.25
+    assert processed_ms == 30_000
+    assert speed == 2.0
+    assert eta == 45
+
+    # Falls back to out_time and elapsed_seconds when out_time_us and speed are N/A
+    pct2, eta2, speed2, processed2 = parse_ffmpeg_progress_fields(
+        {
+            "out_time_us": "N/A",
+            "out_time": "00:01:00.000000",
+            "speed": "N/A",
+            "progress": "continue",
+        },
+        target_duration_ms=120_000,
+        elapsed_seconds=15.0,
+    )
+    assert pct2 == 0.5
+    assert processed2 == 60_000
+    assert speed2 == 4.0
+    assert eta2 == 15
+
+    # End marker reaches 100% and 0s remaining
+    pct3, eta3, _, processed3 = parse_ffmpeg_progress_fields(
+        {"progress": "end", "speed": "3.0x"},
+        target_duration_ms=90_000,
+    )
+    assert pct3 == 1.0
+    assert eta3 == 0
+    assert processed3 == 90_000
+
+
+def test_export_live_progress_and_eta_aggregation(sandbox_env, test_db_factory, admin_client):
+    from datetime import UTC, datetime
+
+    from app.db.models import EditSegment, ExportFile, ExportJob, Project, ProjectStatus, SourceFile
+    from app.services.export_progress import clear_job_progress, set_file_progress
+    from app.services.project_service import get_project_detail
+
+    settings = sandbox_env["settings"]
+    with test_db_factory() as db:
+        sf = SourceFile(
+            relative_path="alpha.mp4",
+            file_name="alpha.mp4",
+            extension="mp4",
+            file_size=1024,
+            mtime_ns=123,
+            duration_ms=600_000,
+        )
+        db.add(sf)
+        db.flush()
+
+        project = Project(
+            source_file_id=sf.id,
+            title="Live Export Progress Test",
+            status=ProjectStatus.EXPORTING.value,
+        )
+        db.add(project)
+        db.flush()
+
+        seg1 = EditSegment(
+            project_id=project.id,
+            sort_order=1,
+            title="Song A",
+            start_ms=0,
+            end_ms=120_000,
+            label="singing",
+            is_confirmed=True,
+        )
+        seg2 = EditSegment(
+            project_id=project.id,
+            sort_order=2,
+            title="Song B",
+            start_ms=150_000,
+            end_ms=270_000,
+            label="singing",
+            is_confirmed=True,
+        )
+        db.add_all([seg1, seg2])
+        db.flush()
+
+        job = ExportJob(
+            project_id=project.id,
+            confirmed_by_user=True,
+            output_subfolder="20261128_test",
+            export_mode="encode",
+            video_codec="h264",
+            audio_codec="aac",
+            crf=20,
+            conflict_policy="rename",
+            status="running",
+            total_items=2,
+            completed_items=1,
+            failed_items=0,
+            started_at=datetime.now(UTC),
+        )
+        db.add(job)
+        db.flush()
+
+        ef1 = ExportFile(
+            export_job_id=job.id,
+            edit_segment_id=seg1.id,
+            relative_output_path="20261128_test/01_SongA.mp4",
+            file_size=5000,
+            duration_ms=120_000,
+            status="completed",
+            verified_ok=True,
+        )
+        ef2 = ExportFile(
+            export_job_id=job.id,
+            edit_segment_id=seg2.id,
+            relative_output_path="20261128_test/02_SongB.mp4",
+            status="running",
+            verified_ok=False,
+        )
+        db.add_all([ef1, ef2])
+        db.commit()
+        job_id = job.id
+        ef2_id = ef2.id
+        project_id = project.id
+
+    set_file_progress(
+        settings.redis_url,
+        job_id,
+        ef2_id,
+        progress=0.5,
+        eta_seconds=12,
+        speed=5.0,
+        processed_ms=60_000,
+    )
+    try:
+        res = admin_client.get("/api/exports/jobs")
+        assert res.status_code == 200
+        jobs = res.json()
+        target_job = next(j for j in jobs if j["id"] == job_id)
+        assert target_job["progress"] == 0.75
+        assert target_job["eta_seconds"] == 12
+        assert target_job["files"][0]["progress"] == 1.0
+        assert target_job["files"][0]["eta_seconds"] is None
+        assert target_job["files"][1]["progress"] == 0.5
+        assert target_job["files"][1]["eta_seconds"] == 12
+        assert target_job["files"][1]["target_duration_ms"] == 120_000
+
+        with test_db_factory() as db:
+            detail = get_project_detail(db, project_id, redis_url=settings.redis_url)
+            assert detail is not None
+            assert detail.export_jobs[0].progress == 0.75
+            assert detail.export_jobs[0].eta_seconds == 12
+    finally:
+        clear_job_progress(settings.redis_url, job_id)

@@ -48,7 +48,7 @@ export function ClipRegionList({
   };
 
   return (
-    <div className="rounded-lg border border-[var(--border)] bg-[var(--ground)] flex flex-col overflow-hidden text-xs">
+    <div className="h-[340px] lg:h-auto lg:flex-1 min-h-0 rounded-lg border border-[var(--border)] bg-[var(--ground)] flex flex-col overflow-hidden text-xs">
       {/* Header */}
       <div className="px-3.5 py-2.5 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -102,7 +102,7 @@ export function ClipRegionList({
           暂无剪辑区间。请在左侧剪辑轨道双击或拖拽新建，或使用 AI 自动生成。
         </div>
       ) : (
-        <div className="divide-y divide-[var(--rule)]">
+          <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[var(--rule)]">
           {items.map((seg, idx) => {
             const color = getClipColor(idx);
             const isActive = activeKey === seg.clientKey;

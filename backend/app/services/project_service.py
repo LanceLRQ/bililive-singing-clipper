@@ -4,10 +4,12 @@ from pathlib import Path
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db.models import (
     AnalysisRun,
     DetectionSegment,
     EditSegment,
+    ExportFile,
     ExportJob,
     Project,
     ProjectStatus,
@@ -30,6 +32,7 @@ from app.security.path_guard import (
     PathSecurityError,
     resolve_subpath,
 )
+from app.services.export_progress import get_jobs_progress_batch, summarize_files_progress
 from app.services.media_probe import compute_sampled_hash, probe_video_metadata
 
 
@@ -249,7 +252,9 @@ def list_projects(
     return ProjectListResponse(total=total, page=page, page_size=page_size, items=items)
 
 
-def get_project_detail(db: Session, project_id: int) -> ProjectDetailOut | None:
+def get_project_detail(
+    db: Session, project_id: int, *, redis_url: str | None = None
+) -> ProjectDetailOut | None:
     row = db.execute(
         select(Project, SourceFile)
         .join(SourceFile, Project.source_file_id == SourceFile.id)
@@ -289,6 +294,61 @@ def get_project_detail(db: Session, project_id: int) -> ProjectDetailOut | None:
             .order_by(ExportJob.created_at.desc())
         ).all()
     )
+
+    exports = list(
+        db.scalars(
+            select(ExportJob)
+            .where(ExportJob.project_id == project.id)
+            .order_by(ExportJob.created_at.desc())
+        ).all()
+    )
+    export_files_by_job: dict[int, list[ExportFile]] = {}
+    live_batch: dict[int, dict[int, dict]] = {}
+    seg_durations = {e.id: max(0, e.end_ms - e.start_ms) for e in edits}
+    if exports:
+        job_ids = [j.id for j in exports]
+        all_files = list(
+            db.scalars(
+                select(ExportFile)
+                .where(ExportFile.export_job_id.in_(job_ids))
+                .order_by(ExportFile.id.asc())
+            ).all()
+        )
+        for ef in all_files:
+            export_files_by_job.setdefault(ef.export_job_id, []).append(ef)
+        effective_redis_url = redis_url if redis_url is not None else get_settings().redis_url
+        live_batch = get_jobs_progress_batch(effective_redis_url, job_ids)
+
+    export_job_outs: list[ExportJobOut] = []
+    for j in exports:
+        _, job_progress, job_eta = summarize_files_progress(
+            job_status=j.status,
+            files=export_files_by_job.get(j.id, []),
+            live_map=live_batch.get(j.id, {}),
+            seg_durations=seg_durations,
+            total_items=j.total_items,
+            completed_items=j.completed_items,
+            failed_items=j.failed_items,
+        )
+        export_job_outs.append(
+            ExportJobOut(
+                id=j.id,
+                project_id=j.project_id,
+                confirmed_by_user=j.confirmed_by_user,
+                output_subfolder=j.output_subfolder,
+                export_mode=j.export_mode,
+                video_codec=j.video_codec,
+                audio_codec=j.audio_codec,
+                status=j.status,
+                total_items=j.total_items,
+                completed_items=j.completed_items,
+                failed_items=j.failed_items,
+                progress=job_progress,
+                eta_seconds=job_eta,
+                created_at=j.created_at,
+                finished_at=j.finished_at,
+            )
+        )
 
     return ProjectDetailOut(
         project=_build_project_summary(db, project, sf),
@@ -354,24 +414,7 @@ def get_project_detail(db: Session, project_id: int) -> ProjectDetailOut | None:
             )
             for e in edits
         ],
-        export_jobs=[
-            ExportJobOut(
-                id=j.id,
-                project_id=j.project_id,
-                confirmed_by_user=j.confirmed_by_user,
-                output_subfolder=j.output_subfolder,
-                export_mode=j.export_mode,
-                video_codec=j.video_codec,
-                audio_codec=j.audio_codec,
-                status=j.status,
-                total_items=j.total_items,
-                completed_items=j.completed_items,
-                failed_items=j.failed_items,
-                created_at=j.created_at,
-                finished_at=j.finished_at,
-            )
-            for j in exports
-        ],
+        export_jobs=export_job_outs,
     )
 
 

@@ -203,6 +203,92 @@ def _graceful_kill(proc: subprocess.Popen) -> None:
         pass
 
 
+ProgressCallback = Callable[[float, int | None, float | None, int], None]
+
+
+def _parse_hhmmss_ms(raw: str) -> int | None:
+    text = raw.strip()
+    if not text or text == "N/A":
+        return None
+    parts = text.split(":")
+    if len(parts) != 3:
+        return None
+    try:
+        hours = int(parts[0])
+        minutes = int(parts[1])
+        seconds = float(parts[2])
+    except ValueError:
+        return None
+    if hours < 0 or minutes < 0 or seconds < 0:
+        return None
+    return int(round((hours * 3600 + minutes * 60 + seconds) * 1000))
+
+
+def _parse_speed(raw: str | None) -> float | None:
+    if not raw:
+        return None
+    text = raw.strip().rstrip("xX")
+    if not text or text == "N/A":
+        return None
+    try:
+        val = float(text)
+    except ValueError:
+        return None
+    return val if val > 0 else None
+
+
+def parse_ffmpeg_progress_fields(
+    fields: dict[str, str],
+    target_duration_ms: int,
+    *,
+    elapsed_seconds: float | None = None,
+) -> tuple[float, int | None, float | None, int]:
+    """Parse FFmpeg `-progress pipe:1` fields to (progress, eta_seconds, speed, processed_ms)."""
+    safe_target_ms = max(1, int(target_duration_ms))
+
+    if fields.get("progress", "").strip() == "end":
+        speed = _parse_speed(fields.get("speed"))
+        return 1.0, 0, speed, safe_target_ms
+
+    processed_ms: int | None = None
+    raw_us = fields.get("out_time_us", "").strip()
+    if raw_us and raw_us != "N/A":
+        try:
+            processed_ms = max(0, int(raw_us) // 1000)
+        except ValueError:
+            processed_ms = None
+
+    if processed_ms is None:
+        processed_ms = _parse_hhmmss_ms(fields.get("out_time", ""))
+
+    # FFmpeg's `out_time_ms` key actually reports microseconds in many builds.
+    if processed_ms is None:
+        raw_legacy_us = fields.get("out_time_ms", "").strip()
+        if raw_legacy_us and raw_legacy_us != "N/A":
+            try:
+                processed_ms = max(0, int(raw_legacy_us) // 1000)
+            except ValueError:
+                processed_ms = None
+
+    clamped_ms = max(0, min(safe_target_ms, processed_ms or 0))
+    progress = min(0.99, round(clamped_ms / safe_target_ms, 4))
+
+    speed = _parse_speed(fields.get("speed"))
+    remaining_sec = max(0.0, (safe_target_ms - clamped_ms) / 1000.0)
+    effective_speed = speed
+    eta_seconds: int | None = None
+
+    if speed is not None and speed > 0:
+        eta_seconds = max(0, int(round(remaining_sec / speed)))
+    elif elapsed_seconds is not None and elapsed_seconds > 0.2 and clamped_ms > 500:
+        rate = (clamped_ms / 1000.0) / elapsed_seconds
+        if rate > 0:
+            effective_speed = rate
+            eta_seconds = max(0, int(round(remaining_sec / rate)))
+
+    return progress, eta_seconds, effective_speed, clamped_ms
+
+
 def execute_ffmpeg_clip(
     input_path: Path,
     output_path: Path,
@@ -214,6 +300,7 @@ def execute_ffmpeg_clip(
     audio_codec: str = "aac",
     crf: int = 20,
     is_cancelled: Callable[[], bool] | None = None,
+    on_progress: ProgressCallback | None = None,
 ) -> ClipExecResult:
     """Execute FFmpeg clip safely, monitor cancellation, and verify output."""
     ffmpeg_bin = shutil.which("ffmpeg")
@@ -249,6 +336,12 @@ def execute_ffmpeg_clip(
     )
     stderr_thread.start()
 
+    import time as _time
+
+    target_duration_ms = max(1, end_ms - start_ms)
+    started_mono = _time.monotonic()
+    last_emit_mono = 0.0
+    progress_fields: dict[str, str] = {}
     cancelled = False
     try:
         for line in proc.stdout:
@@ -256,8 +349,27 @@ def execute_ffmpeg_clip(
                 cancelled = True
                 _graceful_kill(proc)
                 break
-            if line.strip() == "progress=end":
-                break
+            stripped = line.strip()
+            if "=" in stripped:
+                key, _, value = stripped.partition("=")
+                progress_fields[key.strip()] = value.strip()
+                if key.strip() == "progress":
+                    now_mono = _time.monotonic()
+                    is_end = value.strip() == "end"
+                    should_emit = (
+                        is_end or last_emit_mono == 0.0 or now_mono - last_emit_mono >= 0.5
+                    )
+                    if on_progress is not None and should_emit:
+                        pct, eta_sec, speed, processed_ms = parse_ffmpeg_progress_fields(
+                            progress_fields,
+                            target_duration_ms,
+                            elapsed_seconds=max(0.0, now_mono - started_mono),
+                        )
+                        on_progress(pct, eta_sec, speed, processed_ms)
+                        last_emit_mono = now_mono
+                    if is_end:
+                        break
+                    progress_fields.clear()
     finally:
         proc.stdout.close()
 

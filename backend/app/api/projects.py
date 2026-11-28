@@ -85,8 +85,9 @@ def read_project_detail(
     project_id: int,
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> ProjectDetailOut:
-    detail = get_project_detail(db, project_id)
+    detail = get_project_detail(db, project_id, redis_url=settings.redis_url)
     if detail is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
     return detail

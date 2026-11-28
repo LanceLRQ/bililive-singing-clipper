@@ -13,7 +13,7 @@ import {
 import { Link } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { StatusBadge } from "@/components/StatusBadge";
-import { formatBytes, formatDateTime, formatDuration } from "@/lib/format";
+import { formatBytes, formatDateTime, formatDuration, formatEta } from "@/lib/format";
 
 export function ExportsPage() {
   const queryClient = useQueryClient();
@@ -26,7 +26,7 @@ export function ExportsPage() {
     queryFn: () => api.listExportJobs(),
     refetchInterval: (query) => {
       const list = query.state.data ?? [];
-      return list.some((j) => j.status === "queued" || j.status === "running") ? 2500 : false;
+      return list.some((j) => j.status === "queued" || j.status === "running") ? 1000 : false;
     },
   });
 
@@ -115,94 +115,204 @@ export function ExportsPage() {
               暂无导出任务。请在项目详情页确认剪辑区间后点击「确认并导出」。
             </div>
           ) : (
-            jobs.map((job) => (
-              <div
-                key={job.id}
-                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3 text-[13px]"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-semibold text-white tabular-nums">
-                        导出任务 #{job.id}
-                      </span>
-                      <Link
-                        to={`/projects/${job.project_id ?? ""}`}
-                        className="text-[var(--muted)] hover:text-white hover:underline"
-                      >
-                        {job.project_title}
-                      </Link>
-                      <StatusBadge
-                        status={
+            jobs.map((job) => {
+              const jobPct = Math.round(
+                (job.status === "completed" ? 1 : (job.progress ?? 0)) * 100
+              );
+              const jobEtaText =
+                job.status === "running" && job.eta_seconds !== null
+                  ? formatEta(job.eta_seconds)
+                  : "";
+              return (
+                <div
+                  key={job.id}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-hidden text-[13px]"
+                >
+                  <div className="relative overflow-hidden p-4 border-b border-[var(--border)]">
+                    {jobPct > 0 && (
+                      <div
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-300 ${
                           job.status === "completed"
-                            ? "exported"
-                            : job.status === "running"
-                              ? "exporting"
-                              : job.status === "failed"
-                                ? "export_failed"
-                                : "queued_export"
-                        }
+                            ? "bg-[#46c97a]/10"
+                            : job.status === "failed"
+                              ? "bg-[#d9586e]/12"
+                              : job.status === "cancelled"
+                                ? "bg-white/[0.04]"
+                                : "bg-[#e8a23b]/15"
+                        }`}
+                        style={{ width: `${jobPct}%` }}
                       />
-                    </div>
-                    <div className="text-xs text-[var(--faint)] tabular-nums">
-                      分组：{job.output_subfolder || "(根目录)"} · 模式 {job.export_mode} (
-                      {job.video_codec}/{job.audio_codec}) · 完成 {job.completed_items}/
-                      {job.total_items} · {formatDateTime(job.created_at)}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 text-xs">
-                    {(job.status === "queued" || job.status === "running") && (
-                      <button
-                        type="button"
-                        onClick={() => cancelMutation.mutate(job.id)}
-                        className="h-7 inline-flex items-center gap-1 rounded border border-[#4a232d] bg-[#1c1014] px-2.5 text-[#f06e84] hover:bg-[#29161b]"
-                      >
-                        <XCircle className="h-3.5 w-3.5" /> 取消
-                      </button>
                     )}
-                    {(job.status === "failed" || job.status === "cancelled") && (
-                      <button
-                        type="button"
-                        onClick={() => retryMutation.mutate(job.id)}
-                        className="h-7 inline-flex items-center gap-1 rounded border border-[#4c3c1d] bg-[#2b2212] px-2.5 text-[#ebb44c] hover:bg-[#3a2d17]"
-                      >
-                        <RotateCw className="h-3.5 w-3.5" /> 重试失败项
-                      </button>
+                    {job.status === "running" && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-[#e8a23b] transition-[width] duration-300"
+                        style={{ width: `${jobPct}%` }}
+                      />
                     )}
-                  </div>
-                </div>
 
-                <div className="divide-y divide-[var(--rule)] rounded border border-[var(--border)] bg-[var(--ground)]">
-                  {job.files.map((f) => (
-                    <div
-                      key={f.id}
-                      className="px-3 py-2 flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <span className="text-[var(--text)] truncate">{f.relative_output_path}</span>
-                      <div className="flex items-center gap-3 text-xs tabular-nums text-[var(--faint)]">
-                        {f.duration_ms !== null && <span>{formatDuration(f.duration_ms)}</span>}
-                        {f.file_size !== null && <span>{formatBytes(f.file_size)}</span>}
-                        {f.verified_ok && (
-                          <span className="inline-flex items-center gap-1 text-[var(--positive)]">
-                            <CheckCircle2 className="h-3.5 w-3.5" /> 校验通过
+                    <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-white tabular-nums">
+                            导出任务 #{job.id}
                           </span>
-                        )}
-                        {f.status !== "completed" && (
-                          <span
-                            className={
-                              f.status === "failed" ? "text-[#f06e84]" : "text-[var(--muted)]"
-                            }
+                          <Link
+                            to={`/projects/${job.project_id ?? ""}`}
+                            className="text-[var(--muted)] hover:text-white hover:underline"
                           >
-                            {f.error_message || f.status}
+                            {job.project_title}
+                          </Link>
+                          <StatusBadge
+                            status={
+                              job.status === "completed"
+                                ? "exported"
+                                : job.status === "running"
+                                  ? "exporting"
+                                  : job.status === "failed"
+                                    ? "export_failed"
+                                    : job.status === "cancelled"
+                                      ? "cancelled"
+                                      : "queued_export"
+                            }
+                          />
+                          <span className="text-xs font-semibold tabular-nums text-[var(--text)]">
+                            总进度 {jobPct}%
                           </span>
+                          {jobEtaText && (
+                            <span className="text-xs tabular-nums text-[#ebb44c]">
+                              预计剩余 {jobEtaText}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[var(--faint)] tabular-nums">
+                          分组：{job.output_subfolder || "(根目录)"} · 模式 {job.export_mode} (
+                          {job.video_codec}/{job.audio_codec}) · 完成 {job.completed_items}/
+                          {job.total_items} · {formatDateTime(job.created_at)}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 text-xs">
+                        {(job.status === "queued" || job.status === "running") && (
+                          <button
+                            type="button"
+                            onClick={() => cancelMutation.mutate(job.id)}
+                            className="h-7 inline-flex items-center gap-1 rounded border border-[#4a232d] bg-[#1c1014] px-2.5 text-[#f06e84] hover:bg-[#29161b]"
+                          >
+                            <XCircle className="h-3.5 w-3.5" /> 取消
+                          </button>
+                        )}
+                        {(job.status === "failed" || job.status === "cancelled") && (
+                          <button
+                            type="button"
+                            onClick={() => retryMutation.mutate(job.id)}
+                            className="h-7 inline-flex items-center gap-1 rounded border border-[#4c3c1d] bg-[#2b2212] px-2.5 text-[#ebb44c] hover:bg-[#3a2d17]"
+                          >
+                            <RotateCw className="h-3.5 w-3.5" /> 重试失败项
+                          </button>
                         )}
                       </div>
                     </div>
-                  ))}
+                  </div>
+
+                  <div className="p-3">
+                    <div className="divide-y divide-[var(--rule)] rounded border border-[var(--border)] bg-[var(--ground)] overflow-hidden">
+                      {job.files.map((f) => {
+                        const clipPct = Math.round(
+                          (f.status === "completed" || f.status === "skipped"
+                            ? 1
+                            : (f.progress ?? 0)) * 100
+                        );
+                        const clipEtaText =
+                          f.status === "running" && f.eta_seconds !== null
+                            ? formatEta(f.eta_seconds)
+                            : "";
+                        const displayDurationMs = f.duration_ms ?? f.target_duration_ms;
+                        const statusLabel =
+                          f.status === "running"
+                            ? "导出中"
+                            : f.status === "queued" || f.status === "pending"
+                              ? "排队中"
+                              : f.status === "skipped"
+                                ? "已跳过"
+                                : f.status === "cancelled"
+                                  ? "已取消"
+                                  : f.status;
+
+                        return (
+                          <div
+                            key={f.id}
+                            className="relative overflow-hidden px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                          >
+                            {clipPct > 0 && (
+                              <div
+                                aria-hidden="true"
+                                className={`pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-300 ${
+                                  f.status === "completed" || f.status === "skipped"
+                                    ? "bg-[#46c97a]/10"
+                                    : f.status === "failed"
+                                      ? "bg-[#d9586e]/12"
+                                      : f.status === "cancelled"
+                                        ? "bg-white/[0.04]"
+                                        : "bg-[#e8a23b]/15"
+                                }`}
+                                style={{ width: `${clipPct}%` }}
+                              />
+                            )}
+                            {f.status === "running" && (
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-[#e8a23b] transition-[width] duration-300"
+                                style={{ width: `${clipPct}%` }}
+                              />
+                            )}
+
+                            <span className="relative z-10 w-full sm:w-auto sm:min-w-0 sm:flex-1 text-[var(--text)] truncate">
+                              {f.relative_output_path}
+                            </span>
+                            <div className="relative z-10 shrink-0 flex items-center gap-3 text-xs tabular-nums text-[var(--faint)]">
+                              {displayDurationMs !== null && displayDurationMs !== undefined && (
+                                <span>{formatDuration(displayDurationMs)}</span>
+                              )}
+                              {f.file_size !== null && <span>{formatBytes(f.file_size)}</span>}
+                              {clipEtaText && (
+                                <span className="text-[#ebb44c]">剩余 {clipEtaText}</span>
+                              )}
+                              <span
+                                className={
+                                  f.status === "running"
+                                    ? "text-[#ebb44c] font-semibold"
+                                    : f.status === "completed" || f.status === "skipped"
+                                      ? "text-[var(--positive)] font-medium"
+                                      : "text-[var(--muted)]"
+                                }
+                              >
+                                {clipPct}%
+                              </span>
+                              {f.verified_ok && (
+                                <span className="inline-flex items-center gap-1 text-[var(--positive)]">
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> 校验通过
+                                </span>
+                              )}
+                              {f.status !== "completed" && (
+                                <span
+                                  className={
+                                    f.status === "failed" ? "text-[#f06e84]" : "text-[var(--muted)]"
+                                  }
+                                >
+                                  {f.error_message || statusLabel}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       ) : (

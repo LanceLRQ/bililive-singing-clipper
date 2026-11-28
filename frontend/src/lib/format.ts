@@ -83,6 +83,10 @@ export const PROJECT_STATUS_META: Record<
     label: "导出失败",
     badgeClass: "bg-[#29161b] text-[#f06e84] border-[#4a232d]",
   },
+  cancelled: {
+    label: "已取消",
+    badgeClass: "bg-[#1b1b1f] text-[#b0b0b6] border-[#2d2d34]",
+  },
 };
 
 export const SEGMENT_LABEL_META: Record<
@@ -130,6 +134,17 @@ export function parseTimestampInput(raw: string): number | null {
     return nums[0] * 60 + nums[1];
   }
   return nums[0] * 3600 + nums[1] * 60 + nums[2];
+}
+
+export function formatEta(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "";
+  const total = Math.round(seconds);
+  if (total < 60) return `${total}s`;
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m ${s}s`;
 }
 
 export function formatTimeInput(ms: number): string {

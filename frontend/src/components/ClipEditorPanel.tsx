@@ -93,7 +93,7 @@ export function ClipEditorPanel({
 
   if (!activeSegment) {
     return (
-      <div className="rounded-lg border border-[var(--border)] bg-[var(--ground)] p-3.5 space-y-3 text-xs">
+      <div className="h-[396px] shrink-0 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--ground)] p-3.5 space-y-3 text-xs flex flex-col justify-center">
         <div className="flex items-center justify-between border-b border-[var(--border)] pb-2.5">
           <h3 className="text-[13px] font-semibold text-white">剪辑框</h3>
           <span className="text-[11px] text-[var(--faint)]">未选中区间</span>
@@ -124,7 +124,7 @@ export function ClipEditorPanel({
   const clipSpanMs = Math.max(0, activeSegment.end_ms - activeSegment.start_ms);
 
   return (
-    <div className="rounded-lg border border-[var(--border)] bg-[var(--ground)] p-3.5 space-y-3 text-xs">
+    <div className="h-[396px] shrink-0 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--ground)] p-3.5 space-y-3 text-xs">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-[var(--border)] pb-2.5">
         <div className="flex items-center gap-2 min-w-0">

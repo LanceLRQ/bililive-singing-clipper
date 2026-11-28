@@ -181,6 +181,8 @@ export interface ExportJob {
   total_items: number;
   completed_items: number;
   failed_items: number;
+  progress: number;
+  eta_seconds: number | null;
   created_at: string;
   finished_at: string | null;
 }
@@ -334,6 +336,9 @@ export interface ExportFileItem {
   status: string;
   verified_ok: boolean;
   error_message: string | null;
+  progress: number;
+  eta_seconds: number | null;
+  target_duration_ms: number | null;
 }
 
 export interface ExportJobDetail extends ExportJob {

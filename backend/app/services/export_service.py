@@ -4,7 +4,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.db.models import (
     EditSegment,
     ExportFile,
@@ -26,6 +26,13 @@ from app.security.path_guard import (
     assert_not_overwriting_source,
     normalize_relative_subpath,
     resolve_subpath,
+)
+from app.services.export_progress import (
+    clear_file_progress,
+    clear_job_progress,
+    get_jobs_progress_batch,
+    set_file_progress,
+    summarize_files_progress,
 )
 from app.services.ffmpeg_exporter import (
     ClipCancelledError,
@@ -319,17 +326,27 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
         db.refresh(job)
         return job.status == "cancelled"
 
+    def _sync_job_counters() -> None:
+        statuses = list(
+            db.scalars(select(ExportFile.status).where(ExportFile.export_job_id == job.id)).all()
+        )
+        job.completed_items = sum(1 for st in statuses if st in ("completed", "skipped"))
+        job.failed_items = sum(1 for st in statuses if st == "failed")
+
     for ef in files:
         if ef.status in ("completed", "skipped"):
             continue
         if _is_cancelled():
             ef.status = "cancelled"
+            clear_file_progress(settings.redis_url, job.id, ef.id)
             continue
 
         seg = db.get(EditSegment, ef.edit_segment_id) if ef.edit_segment_id else None
         if seg is None:
             ef.status = "failed"
             ef.error_message = "关联切片区间已不存在"
+            _sync_job_counters()
+            db.commit()
             continue
 
         target_path, safe_rel = resolve_subpath(
@@ -341,6 +358,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
             if job.conflict_policy == "skip":
                 ef.status = "skipped"
                 ef.error_message = "目标文件已存在（按策略跳过）"
+                _sync_job_counters()
                 db.commit()
                 continue
             if job.conflict_policy == "rename":
@@ -357,6 +375,25 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
         ef.error_message = None
         db.commit()
 
+        def _on_clip_progress(
+            progress: float,
+            eta_seconds: int | None,
+            speed: float | None,
+            processed_ms: int,
+            *,
+            _job_id: int = job.id,
+            _file_id: int = ef.id,
+        ) -> None:
+            set_file_progress(
+                settings.redis_url,
+                _job_id,
+                _file_id,
+                progress=progress,
+                eta_seconds=eta_seconds,
+                speed=speed,
+                processed_ms=processed_ms,
+            )
+
         try:
             res = execute_ffmpeg_clip(
                 source_path,
@@ -368,6 +405,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
                 audio_codec=job.audio_codec,
                 crf=job.crf or 20,
                 is_cancelled=_is_cancelled,
+                on_progress=_on_clip_progress,
             )
             ef.status = "completed"
             ef.file_size = res.file_size
@@ -388,6 +426,9 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
                     message=f"片段 {ef.relative_output_path} 导出失败：{exc}",
                 )
             )
+        finally:
+            clear_file_progress(settings.redis_url, job.id, ef.id)
+        _sync_job_counters()
         db.commit()
 
     db.refresh(job)
@@ -427,6 +468,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
         )
     )
     db.commit()
+    clear_job_progress(settings.redis_url, job.id)
     db.refresh(job)
     return job
 
@@ -451,6 +493,7 @@ def retry_export_job(
     if project is not None:
         project.status = ProjectStatus.QUEUED_EXPORT.value
     db.commit()
+    clear_job_progress(settings.redis_url, job.id)
 
     if run_inline:
         execute_export_job(db, settings, job.id)
@@ -458,13 +501,16 @@ def retry_export_job(
         from app.workers.tasks import run_export_job_task
 
         run_export_job_task.delay(job.id)
-    return get_export_job_detail(db, job.id)
+    return get_export_job_detail(db, job.id, redis_url=settings.redis_url)
 
 
-def cancel_export_job(db: Session, job_id: int) -> ExportJobDetailOut:
+def cancel_export_job(
+    db: Session, job_id: int, *, redis_url: str | None = None
+) -> ExportJobDetailOut:
     job = db.get(ExportJob, job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Export job not found")
+    effective_redis_url = redis_url if redis_url is not None else get_settings().redis_url
     if job.status in ("queued", "running"):
         job.status = "cancelled"
         for ef in db.scalars(
@@ -477,10 +523,13 @@ def cancel_export_job(db: Session, job_id: int) -> ExportJobDetailOut:
         if project is not None:
             project.status = ProjectStatus.CONFIRMED.value
         db.commit()
-    return get_export_job_detail(db, job.id)
+        clear_job_progress(effective_redis_url, job.id)
+    return get_export_job_detail(db, job.id, redis_url=effective_redis_url)
 
 
-def list_export_jobs(db: Session, project_id: int | None = None) -> list[ExportJobDetailOut]:
+def list_export_jobs(
+    db: Session, project_id: int | None = None, *, redis_url: str | None = None
+) -> list[ExportJobDetailOut]:
     stmt = (
         select(ExportJob, Project.title)
         .join(Project, ExportJob.project_id == Project.id)
@@ -488,11 +537,13 @@ def list_export_jobs(db: Session, project_id: int | None = None) -> list[ExportJ
     )
     if project_id is not None:
         stmt = stmt.where(ExportJob.project_id == project_id)
-    rows = db.execute(stmt.limit(50)).all()
-    return [_to_job_detail(db, job, title) for job, title in rows]
+    rows = list(db.execute(stmt.limit(50)).all())
+    return _build_job_details(db, rows, redis_url=redis_url)
 
 
-def get_export_job_detail(db: Session, job_id: int) -> ExportJobDetailOut:
+def get_export_job_detail(
+    db: Session, job_id: int, *, redis_url: str | None = None
+) -> ExportJobDetailOut:
     row = db.execute(
         select(ExportJob, Project.title)
         .join(Project, ExportJob.project_id == Project.id)
@@ -500,47 +551,99 @@ def get_export_job_detail(db: Session, job_id: int) -> ExportJobDetailOut:
     ).first()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Export job not found")
-    return _to_job_detail(db, row[0], row[1])
+    return _build_job_details(db, [row], redis_url=redis_url)[0]
 
 
-def _to_job_detail(db: Session, job: ExportJob, project_title: str) -> ExportJobDetailOut:
-    files = list(
+def _build_job_details(
+    db: Session,
+    rows: list[tuple[ExportJob, str]],
+    *,
+    redis_url: str | None = None,
+) -> list[ExportJobDetailOut]:
+    if not rows:
+        return []
+
+    job_ids = [job.id for job, _ in rows]
+    all_files = list(
         db.scalars(
             select(ExportFile)
-            .where(ExportFile.export_job_id == job.id)
+            .where(ExportFile.export_job_id.in_(job_ids))
             .order_by(ExportFile.id.asc())
         ).all()
     )
-    return ExportJobDetailOut(
-        id=job.id,
-        project_id=job.project_id,
-        project_title=project_title,
-        confirmed_by_user=job.confirmed_by_user,
-        output_subfolder=job.output_subfolder,
-        export_mode=job.export_mode,
-        video_codec=job.video_codec,
-        audio_codec=job.audio_codec,
-        crf=job.crf,
-        conflict_policy=job.conflict_policy,
-        status=job.status,
-        total_items=job.total_items,
-        completed_items=job.completed_items,
-        failed_items=job.failed_items,
-        error_message=job.error_message,
-        started_at=job.started_at,
-        created_at=job.created_at,
-        finished_at=job.finished_at,
-        files=[
-            ExportFileOut(
-                id=f.id,
-                edit_segment_id=f.edit_segment_id,
-                relative_output_path=f.relative_output_path,
-                file_size=f.file_size,
-                duration_ms=f.duration_ms,
-                status=f.status,
-                verified_ok=f.verified_ok,
-                error_message=f.error_message,
+    files_by_job: dict[int, list[ExportFile]] = {}
+    seg_ids: list[int] = []
+    for ef in all_files:
+        files_by_job.setdefault(ef.export_job_id, []).append(ef)
+        if ef.edit_segment_id is not None:
+            seg_ids.append(ef.edit_segment_id)
+
+    seg_durations: dict[int, int] = {}
+    if seg_ids:
+        for seg_id, start_ms, end_ms in db.execute(
+            select(EditSegment.id, EditSegment.start_ms, EditSegment.end_ms).where(
+                EditSegment.id.in_(list(dict.fromkeys(seg_ids)))
             )
-            for f in files
-        ],
-    )
+        ).all():
+            seg_durations[seg_id] = max(0, end_ms - start_ms)
+
+    effective_redis_url = redis_url if redis_url is not None else get_settings().redis_url
+    live_batch = get_jobs_progress_batch(effective_redis_url, job_ids)
+
+    details: list[ExportJobDetailOut] = []
+    for job, project_title in rows:
+        files = files_by_job.get(job.id, [])
+        per_file, job_progress, job_eta = summarize_files_progress(
+            job_status=job.status,
+            files=files,
+            live_map=live_batch.get(job.id, {}),
+            seg_durations=seg_durations,
+            total_items=job.total_items,
+            completed_items=job.completed_items,
+            failed_items=job.failed_items,
+        )
+        details.append(
+            ExportJobDetailOut(
+                id=job.id,
+                project_id=job.project_id,
+                project_title=project_title,
+                confirmed_by_user=job.confirmed_by_user,
+                output_subfolder=job.output_subfolder,
+                export_mode=job.export_mode,
+                video_codec=job.video_codec,
+                audio_codec=job.audio_codec,
+                crf=job.crf,
+                conflict_policy=job.conflict_policy,
+                status=job.status,
+                total_items=job.total_items,
+                completed_items=job.completed_items,
+                failed_items=job.failed_items,
+                progress=job_progress,
+                eta_seconds=job_eta,
+                error_message=job.error_message,
+                started_at=job.started_at,
+                created_at=job.created_at,
+                finished_at=job.finished_at,
+                files=[
+                    ExportFileOut(
+                        id=f.id,
+                        edit_segment_id=f.edit_segment_id,
+                        relative_output_path=f.relative_output_path,
+                        file_size=f.file_size,
+                        duration_ms=f.duration_ms,
+                        status=f.status,
+                        verified_ok=f.verified_ok,
+                        error_message=f.error_message,
+                        progress=per_file.get(f.id, (0.0, None, None))[0],
+                        eta_seconds=per_file.get(f.id, (0.0, None, None))[1],
+                        target_duration_ms=per_file.get(f.id, (0.0, None, None))[2],
+                    )
+                    for f in files
+                ],
+            )
+        )
+    return details
+
+
+def _to_job_detail(db: Session, job: ExportJob, project_title: str) -> ExportJobDetailOut:
+    return _build_job_details(db, [(job, project_title)])[0]

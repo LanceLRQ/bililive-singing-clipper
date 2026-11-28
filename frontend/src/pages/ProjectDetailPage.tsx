@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
-  ChevronDown,
-  ChevronUp,
   GitCompare,
   RefreshCw,
   Scissors,
@@ -22,7 +20,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { StudioTimeline } from "@/components/StudioTimeline";
 import { VideoPlayer } from "@/components/VideoPlayer";
 import { getClipColor } from "@/lib/clipColors";
-import { formatBytes, formatDateTime, formatDuration } from "@/lib/format";
+import { formatBytes, formatDateTime, formatDuration, formatEta } from "@/lib/format";
 import { useTimelineStore } from "@/store/timelineStore";
 
 export function ProjectDetailPage() {
@@ -45,7 +43,7 @@ export function ProjectDetailPage() {
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportSegmentIds, setExportSegmentIds] = useState<number[] | undefined>(undefined);
   const [compareIds, setCompareIds] = useState<{ base: number; target: number } | null>(null);
-  const [showLogs, setShowLogs] = useState(true);
+  const [rightTab, setRightTab] = useState<"clips" | "logs">("clips");
 
   const {
     items: editItems,
@@ -68,9 +66,9 @@ export function ProjectDetailPage() {
     enabled: Number.isFinite(id) && id > 0,
     refetchInterval: (query) => {
       const status = query.state.data?.project.status;
-      return status && ["queued_analysis", "analyzing", "queued_export", "exporting"].includes(status)
-        ? 2500
-        : false;
+      if (status === "queued_export" || status === "exporting") return 1000;
+      if (status === "queued_analysis" || status === "analyzing") return 2500;
+      return false;
     },
   });
 
@@ -570,6 +568,35 @@ export function ProjectDetailPage() {
             </div>
           )}
 
+          {export_jobs
+            .filter((j) => j.status === "queued" || j.status === "running")
+            .slice(0, 1)
+            .map((job) => {
+              const pct = Math.round((job.progress ?? 0) * 100);
+              return (
+                <div
+                  key={job.id}
+                  className="relative overflow-hidden rounded-lg border border-[#4c3c1d] bg-[var(--surface)] px-3.5 py-2.5 text-xs"
+                >
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-0 bg-[#e8a23b]/15 transition-[width] duration-300"
+                    style={{ width: `${pct}%` }}
+                  />
+                  <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[#ebb44c] font-medium tabular-nums">
+                      导出任务 #{job.id}（{job.status === "queued" ? "排队中" : "导出中"}）· 已完成{" "}
+                      {job.completed_items}/{job.total_items} · {pct}%
+                      {job.eta_seconds !== null ? ` · 预计剩余 ${formatEta(job.eta_seconds)}` : ""}
+                    </span>
+                    <Link to="/exports" className="text-[#7ec2f5] hover:underline shrink-0">
+                      查看剪辑队列
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
+
           <VideoPlayer
             streamUrl={`/api/projects/${project.id}/stream`}
             extension={source_file.extension}
@@ -603,56 +630,91 @@ export function ProjectDetailPage() {
           />
         </section>
 
-        {/* Right Vertical Inspector Rail (Clip Editor + Clip List + Task Logs Card) */}
-        <aside className="w-full lg:w-[376px] xl:w-[408px] shrink-0 border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--surface)] lg:h-full lg:overflow-y-auto">
-          <div className="p-3.5 space-y-3.5">
-            <ClipEditorPanel
-              activeSegment={activeSegment}
-              activeColor={getClipColor(Math.max(0, activeIndex))}
-              currentTimeSec={currentTimeSec}
-              durationSec={effectiveDurationSec}
-              isPreviewing={previewStopMs !== null}
-              onSeek={handleSeek}
-              onPlayRange={handlePlayRange}
-              onStopPreview={handleStopPreview}
-              onExportSingle={(key) => void handleOpenExport(key)}
-            />
-
-            <ClipRegionList
-              durationSec={effectiveDurationSec}
-              currentTimeSec={currentTimeSec}
-              onSeek={handleSeek}
-              onPlayRange={handlePlayRange}
-              onExportSingle={(key) => void handleOpenExport(key)}
-              onExportAll={() => void handleOpenExport()}
-              isSaving={saveSegmentsMutation.isPending}
-            />
-
-            {/* Background Task Log Card */}
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--ground)] overflow-hidden text-xs">
+        {/* Right Vertical Inspector Rail (Tabs: 剪辑 | 日志) */}
+        <aside className="w-full lg:w-[376px] xl:w-[408px] shrink-0 border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--surface)] lg:h-full flex flex-col lg:overflow-hidden">
+          <div className="shrink-0 px-3.5 pt-3 pb-2.5 border-b border-[var(--border)]">
+            <div
+              role="tablist"
+              aria-label="工作区侧栏切换"
+              className="grid grid-cols-2 rounded-md border border-[var(--border)] bg-[var(--ground)] p-0.5 text-xs"
+            >
               <button
                 type="button"
-                onClick={() => setShowLogs((v) => !v)}
-                className="w-full px-3.5 py-2.5 flex items-center justify-between text-[var(--text)] hover:bg-[var(--surface)]"
+                role="tab"
+                aria-selected={rightTab === "clips"}
+                onClick={() => setRightTab("clips")}
+                className={`h-7 rounded flex items-center justify-center gap-1.5 font-medium transition-colors ${
+                  rightTab === "clips"
+                    ? "bg-[var(--raised)] text-white"
+                    : "text-[var(--muted)] hover:text-white"
+                }`}
               >
-                <span className="flex items-center gap-2 font-semibold text-[13px]">
-                  <Terminal className="h-3.5 w-3.5 text-[var(--positive)]" />
-                  后台任务日志
-                  <span className="text-[11px] font-normal text-[var(--faint)] tabular-nums">
+                <Scissors className="h-3.5 w-3.5" />
+                剪辑
+                <span className="text-[11px] tabular-nums text-[var(--faint)]">
+                  ({editItems.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightTab === "logs"}
+                onClick={() => setRightTab("logs")}
+                className={`h-7 rounded flex items-center justify-center gap-1.5 font-medium transition-colors ${
+                  rightTab === "logs"
+                    ? "bg-[var(--raised)] text-white"
+                    : "text-[var(--muted)] hover:text-white"
+                }`}
+              >
+                <Terminal className="h-3.5 w-3.5" />
+                日志
+                <span className="text-[11px] tabular-nums text-[var(--faint)]">
+                  ({(taskLogs ?? []).length})
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {rightTab === "clips" ? (
+            <div className="flex-1 min-h-0 p-3.5 flex flex-col gap-3.5 lg:overflow-hidden">
+              <ClipEditorPanel
+                activeSegment={activeSegment}
+                activeColor={getClipColor(Math.max(0, activeIndex))}
+                currentTimeSec={currentTimeSec}
+                durationSec={effectiveDurationSec}
+                isPreviewing={previewStopMs !== null}
+                onSeek={handleSeek}
+                onPlayRange={handlePlayRange}
+                onStopPreview={handleStopPreview}
+                onExportSingle={(key) => void handleOpenExport(key)}
+              />
+
+              <ClipRegionList
+                durationSec={effectiveDurationSec}
+                currentTimeSec={currentTimeSec}
+                onSeek={handleSeek}
+                onPlayRange={handlePlayRange}
+                onExportSingle={(key) => void handleOpenExport(key)}
+                onExportAll={() => void handleOpenExport()}
+                isSaving={saveSegmentsMutation.isPending}
+              />
+            </div>
+          ) : (
+            <div className="flex-1 min-h-0 p-3.5 flex flex-col lg:overflow-hidden">
+              <div className="h-[520px] lg:h-auto lg:flex-1 min-h-0 rounded-lg border border-[var(--border)] bg-[var(--ground)] flex flex-col overflow-hidden text-xs">
+                <div className="shrink-0 px-3.5 py-2.5 border-b border-[var(--border)] flex items-center justify-between">
+                  <span className="flex items-center gap-2 font-semibold text-[13px] text-[var(--text)]">
+                    <Terminal className="h-3.5 w-3.5 text-[var(--positive)]" />
+                    后台任务日志
+                  </span>
+                  <span className="text-[11px] text-[var(--faint)] tabular-nums">
                     {(taskLogs ?? []).length} 条 · 导出 {export_jobs.length} 次
                   </span>
-                </span>
-                {showLogs ? (
-                  <ChevronUp className="h-4 w-4 text-[var(--faint)]" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 text-[var(--faint)]" />
-                )}
-              </button>
+                </div>
 
-              {showLogs && (
-                <div className="px-3.5 pb-3 max-h-60 overflow-y-auto space-y-1.5 text-xs border-t border-[var(--border)] pt-2.5">
+                <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1.5">
                   {(taskLogs ?? []).length === 0 ? (
-                    <div className="py-2 text-center text-[var(--faint)]">暂无后台任务日志</div>
+                    <div className="py-8 text-center text-[var(--faint)]">暂无后台任务日志</div>
                   ) : (
                     (taskLogs ?? []).map((log) => (
                       <div
@@ -667,9 +729,9 @@ export function ProjectDetailPage() {
                     ))
                   )}
                 </div>
-              )}
+              </div>
             </div>
-          </div>
+          )}
         </aside>
       </div>
 

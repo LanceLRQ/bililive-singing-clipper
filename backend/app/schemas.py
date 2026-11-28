@@ -234,6 +234,8 @@ class ExportJobOut(BaseModel):
     total_items: int
     completed_items: int
     failed_items: int
+    progress: float = 0.0
+    eta_seconds: int | None = None
     created_at: datetime
     finished_at: datetime | None
 
@@ -409,6 +411,9 @@ class ExportFileOut(BaseModel):
     status: str
     verified_ok: bool
     error_message: str | None
+    progress: float = 0.0
+    eta_seconds: int | None = None
+    target_duration_ms: int | None = None
 
 
 class ExportJobDetailOut(ExportJobOut):
