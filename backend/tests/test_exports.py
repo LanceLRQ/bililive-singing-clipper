@@ -349,3 +349,163 @@ def test_export_live_progress_and_eta_aggregation(sandbox_env, test_db_factory, 
             assert detail.export_jobs[0].eta_seconds == 12
     finally:
         clear_job_progress(settings.redis_url, job_id)
+
+
+def test_encoder_really_available_uses_256x256_and_caches(monkeypatch):
+    import subprocess
+
+    from app.services import ffmpeg_exporter
+
+    monkeypatch.setattr(ffmpeg_exporter, "_ENCODER_CACHE", {})
+    calls: list[list[str]] = []
+
+    def _fake_run(args, **_kwargs):
+        calls.append(list(args))
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(ffmpeg_exporter.subprocess, "run", _fake_run)
+    assert ffmpeg_exporter._encoder_really_available("ffmpeg", "h264_nvenc") is True
+    assert ffmpeg_exporter._encoder_really_available("ffmpeg", "h264_nvenc") is True
+    assert len(calls) == 1
+    cmd = calls[0]
+    assert "color=c=black:s=256x256:d=0.1" in cmd
+    assert ["-preset", "p6", "-rc", "vbr", "-cq", "20", "-b:v", "0"] == cmd[
+        cmd.index("-preset") : cmd.index("-b:v") + 2
+    ]
+    assert "-spatial-aq" in cmd and "-temporal-aq" in cmd
+
+
+def test_build_ffmpeg_clip_args_gpu_and_cpu_fallback(monkeypatch, tmp_path: Path):
+    from app.services import ffmpeg_exporter
+
+    monkeypatch.setattr(ffmpeg_exporter, "_ENCODER_CACHE", {})
+    monkeypatch.setattr(
+        ffmpeg_exporter,
+        "_encoder_really_available",
+        lambda _bin, encoder: encoder in ("h264_nvenc", "hevc_nvenc"),
+    )
+
+    src = tmp_path / "src.mp4"
+    out = tmp_path / "out.mp4"
+
+    gpu_args = ffmpeg_exporter.build_ffmpeg_clip_args(
+        "ffmpeg",
+        src,
+        out,
+        start_ms=10_000,
+        end_ms=30_000,
+        export_mode="encode",
+        video_codec="h264",
+        crf=20,
+    )
+    assert gpu_args[gpu_args.index("-hwaccel") : gpu_args.index("-hwaccel") + 2] == [
+        "-hwaccel",
+        "cuda",
+    ]
+    assert gpu_args[gpu_args.index("-c:v") : gpu_args.index("-c:v") + 2] == ["-c:v", "h264_nvenc"]
+    assert "-preset" in gpu_args and gpu_args[gpu_args.index("-preset") + 1] == "p6"
+    assert "-rc" in gpu_args and gpu_args[gpu_args.index("-rc") + 1] == "vbr"
+    assert "-cq" in gpu_args and gpu_args[gpu_args.index("-cq") + 1] == "20"
+    assert "-spatial-aq" in gpu_args and "-temporal-aq" in gpu_args
+
+    sw_dec_args = ffmpeg_exporter.build_ffmpeg_clip_args(
+        "ffmpeg",
+        src,
+        out,
+        start_ms=10_000,
+        end_ms=30_000,
+        export_mode="encode",
+        video_codec="h265",
+        crf=22,
+        allow_gpu=True,
+        use_cuda_hwaccel=False,
+    )
+    assert "-hwaccel" not in sw_dec_args
+    assert sw_dec_args[sw_dec_args.index("-c:v") : sw_dec_args.index("-c:v") + 2] == [
+        "-c:v",
+        "hevc_nvenc",
+    ]
+
+    cpu_args = ffmpeg_exporter.build_ffmpeg_clip_args(
+        "ffmpeg",
+        src,
+        out,
+        start_ms=10_000,
+        end_ms=30_000,
+        export_mode="encode",
+        video_codec="h264",
+        crf=20,
+        allow_gpu=False,
+    )
+    assert "-hwaccel" not in cpu_args
+    assert cpu_args[cpu_args.index("-c:v") : cpu_args.index("-c:v") + 2] == ["-c:v", "libx264"]
+    assert cpu_args[cpu_args.index("-crf") : cpu_args.index("-crf") + 2] == ["-crf", "20"]
+    assert cpu_args[cpu_args.index("-preset") : cpu_args.index("-preset") + 2] == [
+        "-preset",
+        "medium",
+    ]
+
+
+def test_execute_ffmpeg_clip_three_tier_fallback_and_cancel(monkeypatch, tmp_path: Path):
+    import pytest
+
+    from app.services import ffmpeg_exporter
+
+    monkeypatch.setattr(ffmpeg_exporter.shutil, "which", lambda _name: "ffmpeg")
+    monkeypatch.setattr(
+        ffmpeg_exporter,
+        "_encoder_really_available",
+        lambda _bin, encoder: encoder == "h264_nvenc",
+    )
+
+    attempts: list[tuple[bool, bool | None, str | None]] = []
+
+    def _fake_once(**kwargs):
+        attempts.append(
+            (kwargs["allow_gpu"], kwargs["use_cuda_hwaccel"], kwargs["encoder_label"])
+        )
+        if len(attempts) < 3:
+            raise RuntimeError(f"simulated failure on {kwargs['encoder_label']}")
+        return ffmpeg_exporter.ClipExecResult(
+            file_size=1234,
+            duration_ms=20_000,
+            verified_ok=True,
+            encoder_used=kwargs["encoder_label"],
+        )
+
+    monkeypatch.setattr(ffmpeg_exporter, "_run_ffmpeg_clip_once", _fake_once)
+    res = ffmpeg_exporter.execute_ffmpeg_clip(
+        tmp_path / "in.mp4",
+        tmp_path / "out.mp4",
+        start_ms=0,
+        end_ms=20_000,
+        export_mode="encode",
+        video_codec="h264",
+    )
+    assert attempts == [
+        (True, True, "h264_nvenc (cuda)"),
+        (True, False, "h264_nvenc"),
+        (False, False, "libx264"),
+    ]
+    assert res.encoder_used == "libx264"
+
+    # Cancellation must abort immediately without retrying fallback stages.
+    attempts.clear()
+
+    def _fake_cancel(**kwargs):
+        attempts.append(
+            (kwargs["allow_gpu"], kwargs["use_cuda_hwaccel"], kwargs["encoder_label"])
+        )
+        raise ffmpeg_exporter.ClipCancelledError("Export cancelled by user")
+
+    monkeypatch.setattr(ffmpeg_exporter, "_run_ffmpeg_clip_once", _fake_cancel)
+    with pytest.raises(ffmpeg_exporter.ClipCancelledError):
+        ffmpeg_exporter.execute_ffmpeg_clip(
+            tmp_path / "in.mp4",
+            tmp_path / "out.mp4",
+            start_ms=0,
+            end_ms=20_000,
+            export_mode="encode",
+            video_codec="h264",
+        )
+    assert len(attempts) == 1

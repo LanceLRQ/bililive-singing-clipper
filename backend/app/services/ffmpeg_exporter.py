@@ -21,6 +21,7 @@ class ClipExecResult:
     file_size: int
     duration_ms: int | None
     verified_ok: bool
+    encoder_used: str | None = None
 
 
 class ClipCancelledError(RuntimeError):
@@ -54,22 +55,40 @@ def _encoder_really_available(ffmpeg_bin: str, encoder: str) -> bool:
         if cache_key in _ENCODER_CACHE:
             return _ENCODER_CACHE[cache_key]
 
+    # NVENC rejects sub-145px probes on Turing+ GPUs, so probe at 256x256 with real quality flags.
+    cmd = [
+        ffmpeg_bin,
+        "-hide_banner",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=256x256:d=0.1",
+        "-c:v",
+        encoder,
+    ]
+    if "nvenc" in encoder:
+        cmd.extend(
+            [
+                "-pix_fmt",
+                "yuv420p",
+                "-preset",
+                "p6",
+                "-rc",
+                "vbr",
+                "-cq",
+                "20",
+                "-b:v",
+                "0",
+                "-spatial-aq",
+                "1",
+                "-temporal-aq",
+                "1",
+            ]
+        )
+    cmd.extend(["-frames:v", "1", "-f", "null", "-"])
+
     proc = subprocess.run(
-        [
-            ffmpeg_bin,
-            "-hide_banner",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=c=black:s=64x64:d=0.1",
-            "-c:v",
-            encoder,
-            "-frames:v",
-            "1",
-            "-f",
-            "null",
-            "-",
-        ],
+        cmd,
         capture_output=True,
         check=False,
         timeout=10,
@@ -80,14 +99,14 @@ def _encoder_really_available(ffmpeg_bin: str, encoder: str) -> bool:
     return ok
 
 
-def resolve_video_encoder(ffmpeg_bin: str, codec_hint: str) -> str:
+def resolve_video_encoder(ffmpeg_bin: str, codec_hint: str, *, allow_gpu: bool = True) -> str:
     hint = (codec_hint or "h264").lower()
     if hint in ("h265", "hevc"):
-        if _encoder_really_available(ffmpeg_bin, "hevc_nvenc"):
+        if allow_gpu and _encoder_really_available(ffmpeg_bin, "hevc_nvenc"):
             return "hevc_nvenc"
         return "libx265"
     if hint in ("h264", "auto"):
-        if _encoder_really_available(ffmpeg_bin, "h264_nvenc"):
+        if allow_gpu and _encoder_really_available(ffmpeg_bin, "h264_nvenc"):
             return "h264_nvenc"
         return "libx264"
     return codec_hint
@@ -104,6 +123,8 @@ def build_ffmpeg_clip_args(
     video_codec: str = "h264",
     audio_codec: str = "aac",
     crf: int = 20,
+    allow_gpu: bool = True,
+    use_cuda_hwaccel: bool | None = None,
 ) -> list[str]:
     """Construct a safe argument vector for FFmpeg clipping (never via shell)."""
     duration_ms = end_ms - start_ms
@@ -154,6 +175,13 @@ def build_ffmpeg_clip_args(
         if audio_enc == "aac":
             args.extend(["-b:a", "192k"])
     else:
+        resolved_v = resolve_video_encoder(ffmpeg_bin, video_codec, allow_gpu=allow_gpu)
+        enable_cuda = (
+            allow_gpu and ("nvenc" in resolved_v) and (use_cuda_hwaccel is not False)
+        )
+        if enable_cuda:
+            args.extend(["-hwaccel", "cuda"])
+
         # Frame-accurate encode with fast pre-seek + short fine seek.
         pre_seek = max(0.0, start_sec - 5.0) if start_sec > 5.0 else 0.0
         post_seek = start_sec - pre_seek
@@ -164,10 +192,24 @@ def build_ffmpeg_clip_args(
             args.extend(["-ss", f"{post_seek:.3f}"])
         args.extend(["-t", f"{dur_sec:.3f}"])
 
-        resolved_v = resolve_video_encoder(ffmpeg_bin, video_codec)
         args.extend(["-c:v", resolved_v, "-pix_fmt", "yuv420p"])
         if "nvenc" in resolved_v:
-            args.extend(["-cq", str(crf), "-b:v", "0"])
+            args.extend(
+                [
+                    "-preset",
+                    "p6",
+                    "-rc",
+                    "vbr",
+                    "-cq",
+                    str(crf),
+                    "-b:v",
+                    "0",
+                    "-spatial-aq",
+                    "1",
+                    "-temporal-aq",
+                    "1",
+                ]
+            )
         else:
             args.extend(["-crf", str(crf), "-preset", "medium"])
 
@@ -289,24 +331,23 @@ def parse_ffmpeg_progress_fields(
     return progress, eta_seconds, effective_speed, clamped_ms
 
 
-def execute_ffmpeg_clip(
+def _run_ffmpeg_clip_once(
+    *,
+    ffmpeg_bin: str,
     input_path: Path,
     output_path: Path,
-    *,
     start_ms: int,
     end_ms: int,
-    export_mode: str = "encode",
-    video_codec: str = "h264",
-    audio_codec: str = "aac",
-    crf: int = 20,
-    is_cancelled: Callable[[], bool] | None = None,
-    on_progress: ProgressCallback | None = None,
+    export_mode: str,
+    video_codec: str,
+    audio_codec: str,
+    crf: int,
+    is_cancelled: Callable[[], bool] | None,
+    on_progress: ProgressCallback | None,
+    allow_gpu: bool,
+    use_cuda_hwaccel: bool | None,
+    encoder_label: str | None,
 ) -> ClipExecResult:
-    """Execute FFmpeg clip safely, monitor cancellation, and verify output."""
-    ffmpeg_bin = shutil.which("ffmpeg")
-    if not ffmpeg_bin:
-        raise RuntimeError("ffmpeg binary not found in PATH")
-
     output_path.parent.mkdir(parents=True, exist_ok=True)
     args = build_ffmpeg_clip_args(
         ffmpeg_bin,
@@ -318,6 +359,8 @@ def execute_ffmpeg_clip(
         video_codec=video_codec,
         audio_codec=audio_codec,
         crf=crf,
+        allow_gpu=allow_gpu,
+        use_cuda_hwaccel=use_cuda_hwaccel,
     )
 
     proc = subprocess.Popen(
@@ -336,10 +379,8 @@ def execute_ffmpeg_clip(
     )
     stderr_thread.start()
 
-    import time as _time
-
     target_duration_ms = max(1, end_ms - start_ms)
-    started_mono = _time.monotonic()
+    started_mono = time.monotonic()
     last_emit_mono = 0.0
     progress_fields: dict[str, str] = {}
     cancelled = False
@@ -354,7 +395,7 @@ def execute_ffmpeg_clip(
                 key, _, value = stripped.partition("=")
                 progress_fields[key.strip()] = value.strip()
                 if key.strip() == "progress":
-                    now_mono = _time.monotonic()
+                    now_mono = time.monotonic()
                     is_end = value.strip() == "end"
                     should_emit = (
                         is_end or last_emit_mono == 0.0 or now_mono - last_emit_mono >= 0.5
@@ -403,4 +444,93 @@ def execute_ffmpeg_clip(
         file_size=int(output_path.stat().st_size),
         duration_ms=probe.duration_ms,
         verified_ok=verified_ok,
+        encoder_used=encoder_label,
+    )
+
+
+def execute_ffmpeg_clip(
+    input_path: Path,
+    output_path: Path,
+    *,
+    start_ms: int,
+    end_ms: int,
+    export_mode: str = "encode",
+    video_codec: str = "h264",
+    audio_codec: str = "aac",
+    crf: int = 20,
+    is_cancelled: Callable[[], bool] | None = None,
+    on_progress: ProgressCallback | None = None,
+) -> ClipExecResult:
+    """Execute FFmpeg clip safely with GPU->CPU fallback, cancellation, and verification."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise RuntimeError("ffmpeg binary not found in PATH")
+
+    if export_mode != "encode":
+        return _run_ffmpeg_clip_once(
+            ffmpeg_bin=ffmpeg_bin,
+            input_path=input_path,
+            output_path=output_path,
+            start_ms=start_ms,
+            end_ms=end_ms,
+            export_mode=export_mode,
+            video_codec=video_codec,
+            audio_codec=audio_codec,
+            crf=crf,
+            is_cancelled=is_cancelled,
+            on_progress=on_progress,
+            allow_gpu=True,
+            use_cuda_hwaccel=None,
+            encoder_label=export_mode,
+        )
+
+    primary_encoder = resolve_video_encoder(ffmpeg_bin, video_codec, allow_gpu=True)
+    if "nvenc" in primary_encoder:
+        cpu_encoder = resolve_video_encoder(ffmpeg_bin, video_codec, allow_gpu=False)
+        attempts: list[tuple[bool, bool, str]] = [
+            (True, True, f"{primary_encoder} (cuda)"),
+            (True, False, primary_encoder),
+            (False, False, cpu_encoder),
+        ]
+        last_exc: Exception | None = None
+        for allow_gpu, use_cuda, label in attempts:
+            try:
+                return _run_ffmpeg_clip_once(
+                    ffmpeg_bin=ffmpeg_bin,
+                    input_path=input_path,
+                    output_path=output_path,
+                    start_ms=start_ms,
+                    end_ms=end_ms,
+                    export_mode=export_mode,
+                    video_codec=video_codec,
+                    audio_codec=audio_codec,
+                    crf=crf,
+                    is_cancelled=is_cancelled,
+                    on_progress=on_progress,
+                    allow_gpu=allow_gpu,
+                    use_cuda_hwaccel=use_cuda,
+                    encoder_label=label,
+                )
+            except ClipCancelledError:
+                raise
+            except Exception as exc:
+                last_exc = exc
+        assert last_exc is not None
+        raise last_exc
+
+    return _run_ffmpeg_clip_once(
+        ffmpeg_bin=ffmpeg_bin,
+        input_path=input_path,
+        output_path=output_path,
+        start_ms=start_ms,
+        end_ms=end_ms,
+        export_mode=export_mode,
+        video_codec=video_codec,
+        audio_codec=audio_codec,
+        crf=crf,
+        is_cancelled=is_cancelled,
+        on_progress=on_progress,
+        allow_gpu=False,
+        use_cuda_hwaccel=False,
+        encoder_label=primary_encoder,
     )

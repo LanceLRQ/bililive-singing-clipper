@@ -1,6 +1,6 @@
 # 部署指南
 
-`bililive-singing-clipper` 基于 Docker Compose 部署在 Ubuntu 服务器上，默认采用 **AI 分析与视频导出两阶段分离** 架构，并在具备 NVIDIA GPU 时自动启用 CUDA 推理，无 GPU 或显卡不可用时自动回退 CPU。
+`bililive-singing-clipper` 基于 Docker Compose 部署在 Ubuntu 服务器上，默认采用 **AI 分析与视频导出两阶段分离** 架构；通过 `docker-compose.gpu.yml` 同时为 `ai-worker`（CUDA AI 推理）和 `ffmpeg-worker`（CUDA/NVENC 高质量重编码）启用 NVIDIA GPU，无 GPU 或显卡不可用时自动回退 CPU。
 
 ## 1. 环境要求
 
@@ -34,7 +34,7 @@ cp .env.example .env
 
 ## 3. 启动服务
 
-### GPU 服务器启动（推荐）
+### GPU 服务器启动（推荐，同时启用 AI 推理与 NVENC 视频导出加速）
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build

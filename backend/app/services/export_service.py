@@ -333,6 +333,8 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
         job.completed_items = sum(1 for st in statuses if st in ("completed", "skipped"))
         job.failed_items = sum(1 for st in statuses if st == "failed")
 
+    used_encoders: list[str] = []
+
     for ef in files:
         if ef.status in ("completed", "skipped"):
             continue
@@ -411,6 +413,8 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
             ef.file_size = res.file_size
             ef.duration_ms = res.duration_ms
             ef.verified_ok = res.verified_ok
+            if res.encoder_used and res.encoder_used not in used_encoders:
+                used_encoders.append(res.encoder_used)
         except ClipCancelledError as exc:
             ef.status = "cancelled"
             ef.error_message = str(exc)
@@ -455,6 +459,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
         project.status = ProjectStatus.EXPORTED.value
         project.last_exported_at = job.finished_at
 
+    encoder_note = f"，编码器：{', '.join(used_encoders)}" if used_encoders else ""
     db.add(
         TaskLog(
             task_type="export",
@@ -463,7 +468,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
             level="info" if job.status == "completed" else "warning",
             message=(
                 f"导出任务 #{job.id} 结束（状态：{job.status}，"
-                f"完成 {completed_cnt}/{job.total_items}，失败 {failed_cnt}）"
+                f"完成 {completed_cnt}/{job.total_items}，失败 {failed_cnt}{encoder_note}）"
             ),
         )
     )
