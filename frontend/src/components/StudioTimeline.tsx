@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Copy,
   Merge,
@@ -51,6 +51,11 @@ interface BoxCreateState {
   moved: boolean;
 }
 
+interface SafariGestureEvent extends Event {
+  scale: number;
+  clientX?: number;
+}
+
 const REFERENCE_LEGEND = [
   { key: "singing", label: "唱歌", color: SEGMENT_LABEL_META.singing.color },
   { key: "singing_acapella", label: "清唱", color: SEGMENT_LABEL_META.singing_acapella.color },
@@ -89,6 +94,11 @@ export function StudioTimeline({
   const itemsRef = useRef<EditableSegment[]>([]);
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
+  const containerWidthRef = useRef(containerWidth);
+  containerWidthRef.current = containerWidth;
+  const pendingScrollLeftRef = useRef<number | null>(null);
+  const isTouchPinchingRef = useRef(false);
+  const isSafariGestureRef = useRef(false);
 
   const {
     items,
@@ -112,6 +122,8 @@ export function StudioTimeline({
     redo,
   } = useTimelineStore();
 
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
   itemsRef.current = items;
   const isDraggingClip = dragState !== null;
   const isBoxCreating = boxCreate !== null;
@@ -139,6 +151,147 @@ export function StudioTimeline({
   }, []);
 
   const timelineWidth = Math.max(containerWidth, containerWidth * zoom);
+
+  const applyAnchoredZoom = useCallback(
+    (nextZoomRaw: number, anchorOffsetX: number) => {
+      const scroller = scrollRef.current;
+      const cw = containerWidthRef.current;
+      const currentZoom = zoomRef.current;
+      const nextZoom = Math.max(1, Math.min(60, nextZoomRaw));
+      if (Math.abs(nextZoom - currentZoom) < 0.0001) return;
+
+      if (scroller && cw > 0) {
+        const oldWidth = Math.max(cw, cw * currentZoom);
+        const newWidth = Math.max(cw, cw * nextZoom);
+        const safeAnchorX = Math.max(0, Math.min(scroller.clientWidth, anchorOffsetX));
+        const currentScrollLeft = pendingScrollLeftRef.current ?? scroller.scrollLeft;
+        const ratio = (currentScrollLeft + safeAnchorX) / oldWidth;
+        pendingScrollLeftRef.current = Math.max(0, ratio * newWidth - safeAnchorX);
+      }
+
+      zoomRef.current = nextZoom;
+      setZoom(nextZoom);
+    },
+    [setZoom]
+  );
+
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (scroller && pendingScrollLeftRef.current !== null) {
+      scroller.scrollLeft = pendingScrollLeftRef.current;
+      pendingScrollLeftRef.current = null;
+    }
+  }, [timelineWidth]);
+
+  // Native non-passive zoom listeners inside timeline only:
+  // intercepts Ctrl/Meta+wheel (trackpad pinch), Safari gestures, and two-finger touch pinch.
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+
+    let touchStartDist = 0;
+    let touchBaseZoom = 1;
+    let gestureBaseZoom = 1;
+
+    const getTouchDistAndMid = (t1: Touch, t2: Touch) => ({
+      dist: Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY),
+      midClientX: (t1.clientX + t2.clientX) / 2,
+    });
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (isSafariGestureRef.current) return;
+
+      let dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 16;
+      else if (e.deltaMode === 2) dy *= 100;
+      const clamped = Math.max(-45, Math.min(45, dy));
+      const factor = Math.exp(-clamped * 0.008);
+      const anchorX = e.clientX - scroller.getBoundingClientRect().left;
+      applyAnchoredZoom(zoomRef.current * factor, anchorX);
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        const { dist } = getTouchDistAndMid(e.touches[0], e.touches[1]);
+        if (dist >= 10) {
+          isTouchPinchingRef.current = true;
+          touchStartDist = dist;
+          touchBaseZoom = zoomRef.current;
+        }
+      } else if (e.touches.length > 2) {
+        isTouchPinchingRef.current = false;
+        touchStartDist = 0;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length > 1) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      if (e.touches.length === 2 && touchStartDist >= 10) {
+        isTouchPinchingRef.current = true;
+        const { dist, midClientX } = getTouchDistAndMid(e.touches[0], e.touches[1]);
+        const anchorX = midClientX - scroller.getBoundingClientRect().left;
+        applyAnchoredZoom(touchBaseZoom * (dist / touchStartDist), anchorX);
+      }
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        isTouchPinchingRef.current = false;
+        touchStartDist = 0;
+      }
+    };
+
+    const handleGestureStart = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (isTouchPinchingRef.current) return;
+      isSafariGestureRef.current = true;
+      gestureBaseZoom = zoomRef.current;
+    };
+
+    const handleGestureChange = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (isTouchPinchingRef.current) return;
+      const ge = e as SafariGestureEvent;
+      if (typeof ge.scale !== "number" || !Number.isFinite(ge.scale) || ge.scale <= 0) return;
+      const rect = scroller.getBoundingClientRect();
+      const anchorX = typeof ge.clientX === "number" ? ge.clientX - rect.left : rect.width / 2;
+      applyAnchoredZoom(gestureBaseZoom * ge.scale, anchorX);
+    };
+
+    const handleGestureEnd = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      isSafariGestureRef.current = false;
+    };
+
+    scroller.addEventListener("wheel", handleWheel, { passive: false });
+    scroller.addEventListener("touchstart", handleTouchStart, { passive: false });
+    scroller.addEventListener("touchmove", handleTouchMove, { passive: false });
+    scroller.addEventListener("touchend", handleTouchEnd, { passive: true });
+    scroller.addEventListener("touchcancel", handleTouchEnd, { passive: true });
+    scroller.addEventListener("gesturestart", handleGestureStart, { passive: false });
+    scroller.addEventListener("gesturechange", handleGestureChange, { passive: false });
+    scroller.addEventListener("gestureend", handleGestureEnd, { passive: false });
+
+    return () => {
+      scroller.removeEventListener("wheel", handleWheel);
+      scroller.removeEventListener("touchstart", handleTouchStart);
+      scroller.removeEventListener("touchmove", handleTouchMove);
+      scroller.removeEventListener("touchend", handleTouchEnd);
+      scroller.removeEventListener("touchcancel", handleTouchEnd);
+      scroller.removeEventListener("gesturestart", handleGestureStart);
+      scroller.removeEventListener("gesturechange", handleGestureChange);
+      scroller.removeEventListener("gestureend", handleGestureEnd);
+    };
+  }, [applyAnchoredZoom]);
 
   const msToPx = useCallback(
     (ms: number) => (ms / durationMs) * timelineWidth,
@@ -417,17 +570,15 @@ export function StudioTimeline({
       </div>
 
       {/* Synchronized scrollable multi-track canvas */}
-      <div ref={scrollRef} className="overflow-x-auto bg-[var(--ground)]">
+      <div
+        ref={scrollRef}
+        style={{ touchAction: "pan-x pan-y" }}
+        className="overflow-x-auto bg-[var(--ground)]"
+      >
         <div
           ref={trackRef}
           style={{ width: `${timelineWidth}px` }}
           className="relative"
-          onWheel={(e) => {
-            if (e.ctrlKey || e.metaKey) {
-              e.preventDefault();
-              setZoom(e.deltaY < 0 ? zoom * 1.25 : zoom / 1.25);
-            }
-          }}
         >
           {/* Track 1: Ruler */}
           <div

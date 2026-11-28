@@ -21,6 +21,12 @@
   --warning: #e5a93b;
 }
 
+html,
+body {
+  touch-action: pan-x pan-y;
+  overscroll-behavior: none;
+}
+
 body {
   font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", sans-serif;
   background-color: var(--ground);

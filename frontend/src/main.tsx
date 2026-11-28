@@ -13,6 +13,35 @@ const queryClient = new QueryClient({
   },
 });
 
+// Block browser-level zoom (trackpad pinch/Ctrl+wheel, Safari gestures, multi-touch pinch)
+// while keeping timeline-scoped zoom and standard page scrolling intact.
+window.addEventListener(
+  "wheel",
+  (e) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+    }
+  },
+  { passive: false }
+);
+
+const preventGesture = (e: Event) => {
+  e.preventDefault();
+};
+document.addEventListener("gesturestart", preventGesture, { passive: false });
+document.addEventListener("gesturechange", preventGesture, { passive: false });
+document.addEventListener("gestureend", preventGesture, { passive: false });
+
+document.addEventListener(
+  "touchmove",
+  (e) => {
+    if (e.touches.length > 1) {
+      e.preventDefault();
+    }
+  },
+  { passive: false }
+);
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
