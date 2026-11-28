@@ -3,12 +3,13 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_admin
 from app.config import Settings, get_settings
 from app.db.models import User
 from app.db.session import get_db
 from app.schemas import SystemStatusOut
 from app.services.media_probe import detect_compute_capabilities
+from app.services.recovery import recover_interrupted_tasks
 
 router = APIRouter(prefix="/api", tags=["system"])
 
@@ -50,3 +51,12 @@ def system_status(
         gpus=caps["gpus"],
         active_compute_device=caps["active_compute_device"],
     )
+
+
+@router.post("/system/recover-tasks")
+def trigger_task_recovery(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    return recover_interrupted_tasks(db, settings, dispatch=True)
