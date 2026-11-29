@@ -59,8 +59,8 @@ PC 桌面端完全使用**本地便携脚本**完成构建与打包，不依赖 
 ```
 
 ```powershell
-# Windows x64：NVIDIA GPU（CUDA 12.4）AI 版 + 打包便携 FFmpeg（含同级 DLL）
-.\scripts\build_desktop.ps1 -Torch cu124 -FfmpegDir .\portable-ffmpeg\bin
+# Windows x64：NVIDIA GPU（CUDA 12.4）AI 版便携 ZIP，内置 FFmpeg
+.\scripts\build_desktop.ps1 -Torch cu124 -Portable -FfmpegDir .\portable-ffmpeg\bin
 
 # Windows x64：仅内置基础 CPU 版 PyTorch，不内置模型（首次使用时从国内镜像下载）
 .\scripts\build_desktop.ps1 -Torch cpu -Models none

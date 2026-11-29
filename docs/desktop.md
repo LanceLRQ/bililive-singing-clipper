@@ -90,7 +90,8 @@ Windows x64（PowerShell）：
 ```powershell
 .\scripts\build_desktop.ps1
 .\scripts\build_desktop.ps1 -Variant lite
-.\scripts\build_desktop.ps1 -Torch cu124 -FfmpegDir .\portable-ffmpeg\bin
+.\scripts\build_desktop.ps1 -Torch cpu
+.\scripts\build_desktop.ps1 -Torch cu124 -Portable -FfmpegDir .\portable-ffmpeg\bin
 .\scripts\build_desktop.ps1 -Models none -NoBundleFfmpeg
 ```
 
@@ -113,8 +114,11 @@ python3 scripts/build_desktop.py --variant ai --skip-sidecar
 | `--refresh-models` | `-RefreshModels` | 重新下载所选模型。 |
 | `--skip-sidecar` | `-SkipSidecar` | 复用已有的本平台、同变体 Sidecar。 |
 | `--skip-tauri` | `-SkipTauri` | 仅准备模型、工具和 Sidecar，跳过安装包构建。 |
+| `--portable` | `-Portable` | Windows 生成便携 ZIP，包含主程序和已准备的 Sidecar、模型及媒体工具。 |
 
 默认输出目录为 `frontend/src-tauri/target/release/bundle/`。macOS 的 `macos/` 和 `dmg/` 下分别生成 `.app` 和 `.dmg`。Windows 的 `nsis/` 和 `msi/` 下生成安装程序。Windows 首次构建可能需要联网获取打包工具。若 `light.exe` 构建 MSI 失败，可检查 Windows 的 VBSCRIPT 可选功能。[Tauri Windows 安装包文档](https://v2.tauri.app/distribute/windows-installer/)
+
+Windows CUDA 版的 Sidecar 体积较大，生成 MSI 或 NSIS 时可能触发打包工具的容量限制。使用 `-Portable` 将交付物写入 `bundle/portable/`。完整解压到同一个目录，再运行其中的 `bililive-singing-clipper.exe`。需要安装程序时可选 `-Torch cpu`，FFmpeg 仍会独立检测 NVENC。
 
 ### FFmpeg 打包与系统检测
 

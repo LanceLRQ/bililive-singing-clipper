@@ -9,7 +9,8 @@ param(
     [switch]$NoBundleFfmpeg,
     [switch]$RefreshModels,
     [switch]$SkipSidecar,
-    [switch]$SkipTauri
+    [switch]$SkipTauri,
+    [switch]$Portable
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,5 +30,6 @@ if ($NoBundleFfmpeg) { $arguments += "--no-bundle-ffmpeg" }
 if ($RefreshModels) { $arguments += "--refresh-models" }
 if ($SkipSidecar) { $arguments += "--skip-sidecar" }
 if ($SkipTauri) { $arguments += "--skip-tauri" }
+if ($Portable) { $arguments += "--portable" }
 & python @arguments
 exit $LASTEXITCODE

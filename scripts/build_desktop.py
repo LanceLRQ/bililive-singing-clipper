@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
@@ -190,7 +191,7 @@ def check_sidecar(variant: str) -> None:
     subprocess.run([str(binary), "--help"], stdout=subprocess.DEVNULL, check=True)
 
 
-def build_tauri(pnpm: str) -> None:
+def build_tauri(pnpm: str, portable_name: str | None = None) -> None:
     if not (FRONTEND / "node_modules").is_dir():
         subprocess.run([pnpm, "install", "--frozen-lockfile"], cwd=FRONTEND, check=True)
     resources = {f"resources/{name}": name for name in ("sidecar", "models", "bin")}
@@ -202,12 +203,29 @@ def build_tauri(pnpm: str) -> None:
     with tempfile.TemporaryDirectory(prefix="bsc-tauri-") as work:
         overrides = Path(work) / "bundle.json"
         overrides.write_text(json.dumps(config), encoding="utf-8")
-        subprocess.run(
-            [pnpm, "tauri:build", "--config", str(overrides)], cwd=FRONTEND, env=env, check=True
-        )
+        command = [pnpm, "tauri:build", "--config", str(overrides)]
+        if portable_name is not None:
+            command.append("--no-bundle")
+        subprocess.run(command, cwd=FRONTEND, env=env, check=True)
 
     cargo_target = Path(env.get("CARGO_TARGET_DIR", "target"))
-    bundles = FRONTEND / "src-tauri" / cargo_target / "release" / "bundle"
+    release = FRONTEND / "src-tauri" / cargo_target / "release"
+    bundles = release / "bundle"
+    if portable_name is not None:
+        target = bundles / "portable" / portable_name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        executable = release / "bililive-singing-clipper.exe"
+        with tempfile.TemporaryDirectory(dir=target.parent) as work:
+            staging = Path(work) / target.name
+            with ZipFile(staging, "w", compression=ZIP_DEFLATED, compresslevel=1) as archive:
+                archive.write(executable, executable.name)
+                for name in resources.values():
+                    for file in sorted((RESOURCES / name).rglob("*")):
+                        if file.is_file() and file.name != ".gitkeep":
+                            archive.write(file, file.relative_to(RESOURCES))
+            staging.replace(target)
+        print(f"{target}（{target.stat().st_size / (1024**2):.1f} MiB）")
+        return
     for pattern in ("macos/*.app", "dmg/*.dmg", "nsis/*.exe", "msi/*.msi"):
         for artifact in sorted(bundles.glob(pattern)):
             if artifact.suffix == ".app":
@@ -250,11 +268,14 @@ def main() -> None:
     parser.add_argument("--refresh-models", action="store_true", help="重新下载所选模型")
     parser.add_argument("--skip-sidecar", action="store_true", help="复用已有同变体 Sidecar")
     parser.add_argument("--skip-tauri", action="store_true", help="只准备资源与 Sidecar")
+    parser.add_argument("--portable", action="store_true", help="Windows：生成便携 ZIP")
     args = parser.parse_args()
     if sys.version_info < (3, 11):
         parser.error("请使用 Python 3.11 或以上版本")
     if args.variant == "ai" and sys.platform == "darwin" and args.torch.startswith("cu"):
         parser.error("macOS 请使用默认 PyTorch 构建；CUDA wheel 适用于 Windows 或 Linux")
+    if args.portable and (sys.platform != "win32" or args.skip_tauri):
+        parser.error("--portable 仅用于 Windows 完整构建，不能和 --skip-tauri 同用")
     commands = {"uv": "请安装 Astral uv"}
     if not args.skip_tauri:
         commands.update(node="请安装 Node.js", pnpm="请安装 pnpm", cargo="请通过 rustup 安装 Rust")
@@ -273,7 +294,11 @@ def main() -> None:
         if not args.skip_sidecar:
             build_sidecar(args.variant, args.torch)
         if not args.skip_tauri:
-            build_tauri(shutil.which("pnpm"))
+            portable_name = (
+                f"bililive-singing-clipper-{args.variant}-{args.torch}-windows-portable.zip"
+                if args.portable else None
+            )
+            build_tauri(shutil.which("pnpm"), portable_name)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"构建失败：{exc}\n")
 
