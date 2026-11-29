@@ -7,6 +7,7 @@ import os
 import secrets
 import sys
 import threading
+from importlib.util import find_spec
 from pathlib import Path
 
 APP_NAME = "bililive-singing-clipper"
@@ -121,6 +122,20 @@ def main() -> None:
             os.environ.setdefault("BUNDLED_MODELS_DIR", str(bundled))
     if args.ffprobe_path:
         os.environ["FFPROBE_PATH"] = args.ffprobe_path
+
+    if sys.platform == "win32" and find_spec("torch") is not None:
+        # CUDA、NumPy 和 Transformers 的首次导入在 Windows 主线程完成，
+        # 避免请求或识别线程首次加载原生扩展时阻塞本地 API。
+        try:
+            import torch  # noqa: F401
+            from transformers import (  # noqa: F401
+                ASTFeatureExtractor,
+                ASTForAudioClassification,
+                AutoFeatureExtractor,
+                AutoModelForAudioClassification,
+            )
+        except (ImportError, OSError, RuntimeError):
+            logger.exception("Windows AI 运行库初始化失败")
 
     import uvicorn
 
