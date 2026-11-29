@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { confirm } from "@tauri-apps/plugin-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
@@ -75,8 +76,17 @@ export function ExportsPage() {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (jobId: number) => api.deleteExportJob(jobId),
-    onSuccess: () => {
+    mutationFn: async (jobId: number) => {
+      const message = `确定删除已取消的导出任务 #${jobId}？仅删除任务记录，不会删除硬盘上的文件。`;
+      const confirmed = desktop
+        ? await confirm(message, { title: "删除导出任务", kind: "warning", okLabel: "删除", cancelLabel: "取消" })
+        : window.confirm(message);
+      if (!confirmed) return false;
+      await api.deleteExportJob(jobId);
+      return true;
+    },
+    onSuccess: (deleted) => {
+      if (!deleted) return;
       const remainingOnPage = (jobsData?.items.length ?? 0) - 1;
       if (remainingOnPage <= 0 && jobsPage > 1) {
         setJobsPage((p) => Math.max(1, p - 1));
@@ -301,15 +311,7 @@ export function ExportsPage() {
                           <button
                             type="button"
                             disabled={deleteMutation.isPending}
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `确定删除已取消的导出任务 #${job.id}？仅删除任务记录，不会删除硬盘上的文件。`
-                                )
-                              ) {
-                                deleteMutation.mutate(job.id);
-                              }
-                            }}
+                            onClick={() => deleteMutation.mutate(job.id)}
                             title="删除任务记录（保留磁盘文件）"
                             className="h-7 inline-flex items-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--ground)] px-2.5 text-[var(--danger-fg)] hover:bg-[var(--danger-bg)] disabled:opacity-40"
                           >
