@@ -2,6 +2,8 @@ import shutil
 import sys
 from pathlib import Path
 
+import pytest
+
 from app.ai.pipeline import DEFAULT_CHUNK_SEC, plan_chunks, resolve_device
 from app.db.models import AnalysisRun, ExportFile, ExportJob, Project, ProjectStatus
 from app.services.ffmpeg_exporter import resolve_video_encoder
@@ -130,15 +132,14 @@ def test_long_video_2h_and_6h_chunking_and_cpu_fallback(monkeypatch):
         assert enc in ("h264_nvenc", "libx264")
 
 
-def test_comprehensive_path_traversal_and_symlink_regression(admin_client, sandbox_env):
+@pytest.mark.parametrize("symlinks", [False, True], ids=["traversal", "symlink"])
+def test_comprehensive_path_security_regression(admin_client, sandbox_env, request, symlinks):
     outside: Path = sandbox_env["outside_root"]
-    bad_rel_paths = [
+    bad_rel_paths = request.getfixturevalue("escape_links") if symlinks else (
         "../outside/secret_host_file.txt",
         "streamer_a/../../outside/secret_host_file.txt",
         "/etc/passwd",
-        "escape_file.mp4",
-        "escape_dir",
-    ]
+    )
 
     for bad in bad_rel_paths:
         assert admin_client.get("/api/files/recordings", params={"path": bad}).status_code in (

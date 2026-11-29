@@ -3,7 +3,7 @@ import subprocess
 from pathlib import Path
 
 
-def test_browse_recordings_filters_supported_formats_and_isolates_symlinks(admin_client):
+def test_browse_recordings_filters_supported_formats(admin_client):
     resp = admin_client.get("/api/files/recordings")
     assert resp.status_code == 200
     payload = resp.json()
@@ -13,11 +13,9 @@ def test_browse_recordings_filters_supported_formats_and_isolates_symlinks(admin
     assert payload["breadcrumbs"] == [{"name": "录制目录", "path": ""}]
 
     names = [item["name"] for item in payload["items"]]
-    # Directories appear first, symlinks escaping roots are skipped, notes.txt is filtered out.
+    # Directories appear first and notes.txt is filtered out.
     assert "streamer_a" in names
     assert "streamer_b" in names
-    assert "escape_dir" not in names
-    assert "escape_file.mp4" not in names
     assert "notes.txt" not in names
     for expected_vid in (
         "alpha.mp4",
@@ -59,9 +57,18 @@ def test_browse_recordings_navigation_search_sort_and_pagination(admin_client):
     assert "notes.txt" in [i["name"] for i in all_files.json()["items"]]
 
 
-def test_browse_recordings_blocks_traversal_and_symlink_dir(admin_client):
+def test_browse_recordings_blocks_traversal(admin_client):
     assert admin_client.get("/api/files/recordings?path=../outside").status_code == 403
-    assert admin_client.get("/api/files/recordings?path=escape_dir").status_code == 403
+
+
+def test_browse_recordings_blocks_symlink_escape(admin_client, escape_links):
+    response = admin_client.get("/api/files/recordings")
+    assert response.status_code == 200
+    names = {item["name"] for item in response.json()["items"]}
+    assert names.isdisjoint(escape_links)
+    assert admin_client.get(
+        "/api/files/recordings", params={"path": escape_links[1]}
+    ).status_code == 403
 
 
 def test_browse_exports_directory_b(admin_client):

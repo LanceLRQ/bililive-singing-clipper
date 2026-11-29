@@ -46,10 +46,6 @@ def sandbox_env(tmp_path: Path):
     (exp_dir / "20261128_120000" / "01_test.mp4").write_bytes(b"exported-clip")
     (outside_root / "secret_host_file.txt").write_text("TOP_SECRET", encoding="utf-8")
 
-    # Symlink escaping allowed roots
-    (rec_dir / "escape_file.mp4").symlink_to(outside_root / "secret_host_file.txt")
-    (rec_dir / "escape_dir").symlink_to(outside_root)
-
     db_path = tmp_path / "test.db"
     settings = Settings(
         database_url=f"sqlite:///{db_path}",
@@ -74,6 +70,28 @@ def sandbox_env(tmp_path: Path):
         "exp_dir": exp_dir,
         "settings": settings,
     }
+
+
+@pytest.fixture()
+def make_symlink():
+    def create(link: Path, target: Path, *, directory: bool = False) -> None:
+        try:
+            link.symlink_to(target, target_is_directory=directory)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                pytest.skip("Windows 当前会话缺少创建符号链接的权限")
+            raise
+
+    return create
+
+
+@pytest.fixture()
+def escape_links(sandbox_env, make_symlink):
+    rec_dir = sandbox_env["rec_dir"]
+    outside_root = sandbox_env["outside_root"]
+    make_symlink(rec_dir / "escape_file.mp4", outside_root / "secret_host_file.txt")
+    make_symlink(rec_dir / "escape_dir", outside_root, directory=True)
+    return ("escape_file.mp4", "escape_dir")
 
 
 @pytest.fixture()

@@ -32,7 +32,7 @@ def test_resolve_within_roots_blocks_traversal_and_outside(sandbox_env):
         resolve_within_roots("bad\x00path", [rec_root], must_exist=False)
 
 
-def test_resolve_subpath_blocks_symlinks_and_parent_segments(sandbox_env):
+def test_resolve_subpath_blocks_parent_segments(sandbox_env):
     rec_root: Path = sandbox_env["allowed_rec_root"]
     rec_dir: Path = sandbox_env["rec_dir"]
 
@@ -47,12 +47,17 @@ def test_resolve_subpath_blocks_symlinks_and_parent_segments(sandbox_env):
         with pytest.raises(PathSecurityError):
             resolve_subpath(rec_dir, bad, [rec_root])
 
-    # Symlink escape attempts
-    with pytest.raises(PathSecurityError):
-        resolve_subpath(rec_dir, "escape_file.mp4", [rec_root], require_file=True)
+
+def test_resolve_subpath_blocks_symlink_escape(sandbox_env, escape_links):
+    rec_root: Path = sandbox_env["allowed_rec_root"]
+    rec_dir: Path = sandbox_env["rec_dir"]
+    file_link, dir_link = escape_links
 
     with pytest.raises(PathSecurityError):
-        resolve_subpath(rec_dir, "escape_dir", [rec_root], require_dir=True)
+        resolve_subpath(rec_dir, file_link, [rec_root], require_file=True)
+
+    with pytest.raises(PathSecurityError):
+        resolve_subpath(rec_dir, dir_link, [rec_root], require_dir=True)
 
 
 def test_validate_export_dir_prevents_overlap_and_readonly(sandbox_env, tmp_path: Path):
@@ -72,8 +77,8 @@ def test_validate_export_dir_prevents_overlap_and_readonly(sandbox_env, tmp_path
     with pytest.raises(PathSecurityError):
         validate_export_dir(str(sub_inside_rec), [rec_root, exp_root], recording_dir=rec_dir)
 
-    # Read-only directory must fail write probe (skip only when running as root)
-    if os.geteuid() != 0:
+    # A POSIX mode bit does not remove directory write access on Windows.
+    if os.name != "nt" and os.geteuid() != 0:
         ro_dir = exp_root / "readonly_exp"
         ro_dir.mkdir()
         ro_dir.chmod(0o555)

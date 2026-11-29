@@ -38,7 +38,6 @@ def test_file_preview_is_read_only_and_rejects_unsafe_or_unsupported_paths(
     for bad_path, expected_codes in [
         ("../outside/secret_host_file.txt", (400, 403, 404)),
         ("/etc/passwd", (400, 403, 404)),
-        ("escape_file.mp4", (400, 403, 404)),
         ("notes.txt", (400,)),
     ]:
         bad_resp = admin_client.get("/api/files/preview", params={"path": bad_path})
@@ -105,15 +104,21 @@ def test_preview_stream_supports_range_auth_and_rejects_escape(
     assert desktop_res.status_code == 206
     assert desktop_res.content == raw_bytes[:4]
 
-    # 拒绝路径穿越、软链接逃逸与非视频格式
+    # 拒绝路径穿越与非视频格式
     for bad_path, expected_codes in [
         ("../outside/secret_host_file.txt", (400, 403, 404)),
         ("/etc/passwd", (400, 403, 404)),
-        ("escape_file.mp4", (400, 403, 404)),
         ("notes.txt", (400,)),
     ]:
         bad_stream = admin_client.get("/api/files/stream", params={"path": bad_path})
         assert bad_stream.status_code in expected_codes
+
+
+def test_preview_and_stream_reject_symlink_escape(admin_client, escape_links):
+    file_link, _ = escape_links
+    for route in ("preview", "stream"):
+        response = admin_client.get(f"/api/files/{route}", params={"path": file_link})
+        assert response.status_code == 403
 
 
 def test_analyze_file_and_batch_archive_lazily_without_auto_export(

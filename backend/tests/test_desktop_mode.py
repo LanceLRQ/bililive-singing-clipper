@@ -302,10 +302,9 @@ def test_free_paths_browse_selected_directory(free_paths, sandbox_env):
     assert listing.status_code == 200
     names = {item["name"] for item in listing.json()["items"]}
     assert "alpha.mp4" in names
-    assert "escape_file.mp4" not in names
-    assert "escape_dir" not in names
-    for invalid in ("../outside", "escape_dir"):
-        assert free_paths.get("/api/files/recordings", params={"path": invalid}).status_code == 403
+    assert free_paths.get(
+        "/api/files/recordings", params={"path": "../outside"}
+    ).status_code == 403
     created = free_paths.post("/api/projects/batch", json={"relative_paths": ["alpha.mp4"]})
     assert created.status_code == 200
     project_id = created.json()["projects"][0]["id"]
@@ -320,6 +319,19 @@ def test_free_paths_browse_selected_directory(free_paths, sandbox_env):
         json={"output_subfolder": "../outside"},
     )
     assert preview.status_code == 403
+
+
+def test_free_paths_browse_blocks_symlink_escape(free_paths, sandbox_env, escape_links):
+    assert free_paths.put(
+        "/api/settings", json={"recording_dir": str(sandbox_env["rec_dir"])}
+    ).status_code == 200
+    listing = free_paths.get("/api/files/recordings")
+    assert listing.status_code == 200
+    names = {item["name"] for item in listing.json()["items"]}
+    assert names.isdisjoint(escape_links)
+    assert free_paths.get(
+        "/api/files/recordings", params={"path": escape_links[1]}
+    ).status_code == 403
 
 
 def test_free_paths_directory_picker(free_paths, sandbox_env, monkeypatch):
@@ -350,14 +362,19 @@ def test_free_paths_validate_absolute_existing_directory(tmp_path):
             validate_recording_dir(invalid, [], allow_any_root=True)
 
 
-def test_output_guard_checks_pending_symlinks_and_same_file(tmp_path):
+def test_output_guard_rejects_dangling_symlink(tmp_path, make_symlink):
+    root = tmp_path / "out"
+    root.mkdir()
+    make_symlink(root / "pending", tmp_path / "future", directory=True)
+    with pytest.raises(PathSecurityError):
+        resolve_subpath(root, "pending", [root], must_exist=False)
+
+
+def test_output_guard_rejects_hardlink_to_source(tmp_path):
     root = tmp_path / "out"
     root.mkdir()
     source = tmp_path / "recording.mp4"
     source.touch()
-    (root / "pending").symlink_to(tmp_path / "future")
-    with pytest.raises(PathSecurityError):
-        resolve_subpath(root, "pending", [root], must_exist=False)
     alias = root / "clip.mp4"
     os.link(source, alias)
     with pytest.raises(PathSecurityError):
@@ -1080,7 +1097,21 @@ def test_desktop_resolve_path_security_and_parent_fallback(admin_client, sandbox
         "is_dir": True,
     }
 
-    for bad_path in ("../outside/secret_host_file.txt", "escape_file.mp4", "escape_dir"):
+    for fallback in ("false", "true"):
+        bad = admin_client.get(
+            "/api/files/desktop-resolve",
+            params={
+                "kind": "recordings",
+                "path": "../outside/secret_host_file.txt",
+                "fallback_parent": fallback,
+            },
+        )
+        assert bad.status_code == 403
+
+
+def test_desktop_resolve_blocks_symlink_escape(admin_client, sandbox_env, escape_links):
+    sandbox_env["settings"].desktop_mode = True
+    for bad_path in escape_links:
         for fallback in ("false", "true"):
             bad = admin_client.get(
                 "/api/files/desktop-resolve",
