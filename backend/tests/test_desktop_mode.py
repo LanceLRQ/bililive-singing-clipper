@@ -618,6 +618,18 @@ def test_hidden_subprocess_flags(monkeypatch, platform, expected):
     assert registry.subprocess_hidden_kwargs() == expected
 
 
+@pytest.mark.parametrize("desktop_mode", [False, True])
+def test_media_probe_decodes_utf8_without_using_the_system_code_page(sandbox_env, desktop_mode):
+    from app.services.subprocess_registry import run_media_probe
+
+    sandbox_env["settings"].desktop_mode = desktop_mode
+    payload = '{"format":{"filename":"录播 - 中文 空格.mp4"}}'
+    command = f"import sys; sys.stdout.buffer.write({payload.encode('utf-8')!r})"
+    result = run_media_probe([sys.executable, "-c", command], timeout=5)
+    assert result.returncode == 0
+    assert result.stdout == payload
+
+
 def test_cancellation_reaps_encoder_even_without_progress_output(monkeypatch, tmp_path):
     import time
 

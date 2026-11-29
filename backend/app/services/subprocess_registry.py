@@ -77,17 +77,18 @@ def tracked_subprocess(args: list[str], **kwargs):
 
 def run_media_probe(args: list[str], *, timeout: float) -> subprocess.CompletedProcess:
     """Collect the bounded probe output; sidecars must also reap probes on parent exit."""
+    # FFprobe emits UTF-8 JSON even on Windows systems that use another code page.
     if not get_settings().desktop_mode:
         return subprocess.run(
             args,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             check=False,
             timeout=timeout,
             **subprocess_hidden_kwargs(),
         )
     with tracked_subprocess(
-        args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8"
     ) as proc:
         stdout, stderr = proc.communicate(timeout=timeout)
         return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
