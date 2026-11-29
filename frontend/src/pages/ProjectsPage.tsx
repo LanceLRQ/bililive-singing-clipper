@@ -1,10 +1,12 @@
 import { Fragment, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, FolderOpen, Search, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderOpen, Play, Search, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "@/api/client";
 import type { ProjectSummary } from "@/api/types";
 import { StatusBadge } from "@/components/StatusBadge";
+import { getFileManagerLabel, isTauriRuntime } from "@/lib/desktop";
+import { openManagedPath } from "@/lib/desktopQueries";
 import { formatBytes, formatDateTime, formatDuration, PROJECT_STATUS_META } from "@/lib/format";
 import {
   formatTimeGroupHeader,
@@ -36,12 +38,21 @@ function getInitialGroupMode(): TimeGroupMode {
 }
 
 export function ProjectsPage() {
+  const desktop = isTauriRuntime();
+  const fmLabel = getFileManagerLabel();
   const queryClient = useQueryClient();
   const [queryText, setQueryText] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [groupMode, setGroupMode] = useState<TimeGroupMode>(getInitialGroupMode);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [page, setPage] = useState(1);
+  const [desktopNotice, setDesktopNotice] = useState<string | null>(null);
+
+  const handleDesktopFileAction = (relativePath: string, action: "open" | "reveal") => {
+    void openManagedPath("recordings", relativePath, action).catch((err) => {
+      setDesktopNotice(err instanceof Error ? err.message : String(err));
+    });
+  };
 
   const updateGroupMode = (mode: TimeGroupMode) => {
     setGroupMode(mode);
@@ -144,6 +155,28 @@ export function ProjectsPage() {
           {parsed?.recorded_at || formatDateTime(p.updated_at)}
         </td>
         <td className="px-3.5 py-3 text-right whitespace-nowrap space-x-2">
+          {desktop && (
+            <>
+              <button
+                type="button"
+                onClick={() => handleDesktopFileAction(p.relative_path, "open")}
+                title="使用默认播放器播放"
+                aria-label={`默认播放器播放 ${displayTitle}`}
+                className="inline-flex items-center rounded border border-[var(--control)] bg-[var(--ground)] p-1.5 text-[var(--text)] hover:bg-[var(--raised)]"
+              >
+                <Play className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDesktopFileAction(p.relative_path, "reveal")}
+                title={`在${fmLabel}中定位`}
+                aria-label={`在${fmLabel}中定位 ${displayTitle}`}
+                className="inline-flex items-center rounded border border-[var(--control)] bg-[var(--ground)] p-1.5 text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)]"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
           <Link
             to={`/projects/${p.id}`}
             className="inline-block rounded-md border border-[var(--control)] bg-[var(--raised)] px-2.5 py-1 text-xs text-[var(--text)] hover:bg-[var(--active)]"
@@ -191,6 +224,28 @@ export function ProjectsPage() {
             {formatBytes(p.file_size)} · {p.edit_segment_count} 区间 / {p.export_job_count} 导出
           </span>
           <div className="flex items-center gap-1.5 shrink-0">
+            {desktop && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleDesktopFileAction(p.relative_path, "open")}
+                  title="使用默认播放器播放"
+                  aria-label={`默认播放器播放 ${displayTitle}`}
+                  className="inline-flex items-center rounded border border-[var(--control)] bg-[var(--ground)] p-1.5 text-[var(--text)]"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDesktopFileAction(p.relative_path, "reveal")}
+                  title={`在${fmLabel}中定位`}
+                  aria-label={`在${fmLabel}中定位 ${displayTitle}`}
+                  className="inline-flex items-center rounded border border-[var(--control)] bg-[var(--ground)] p-1.5 text-[var(--muted)]"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                </button>
+              </>
+            )}
             <Link
               to={`/projects/${p.id}`}
               className="rounded border border-[var(--control)] bg-[var(--raised)] px-2.5 py-1 text-xs text-[var(--text)]"
@@ -289,6 +344,22 @@ export function ProjectsPage() {
           </Link>
         </div>
       </div>
+
+      {desktopNotice && (
+        <div
+          role="alert"
+          className="rounded-md border border-[var(--danger-border)] bg-[var(--danger-surface)] px-3.5 py-2 text-[13px] text-[var(--danger-fg)] flex items-center justify-between gap-2"
+        >
+          <span>{desktopNotice}</span>
+          <button
+            type="button"
+            onClick={() => setDesktopNotice(null)}
+            className="text-[var(--danger-fg)] hover:underline shrink-0"
+          >
+            关闭
+          </button>
+        </div>
+      )}
 
       {/* Unified Status Breakdown Strip */}
       <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] grid grid-cols-2 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-[var(--border)]">

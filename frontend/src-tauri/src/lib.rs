@@ -99,17 +99,41 @@ async fn open_app_bin_dir(state: State<'_, DesktopState>) -> Result<PathBuf, Str
 
 #[tauri::command]
 async fn open_path_in_os(path: String) -> Result<(), String> {
-    if path.trim().is_empty() || !Path::new(&path).exists() {
-        return Err("路径不存在".into());
+    let resolved = normalize_existing_os_path(&path)?;
+    open_existing_path(resolved).await
+}
+
+#[tauri::command]
+async fn reveal_path_in_os(path: String) -> Result<(), String> {
+    let resolved = normalize_existing_os_path(&path)?;
+    reveal_existing_path(resolved).await
+}
+
+fn normalize_existing_os_path(raw: &str) -> Result<PathBuf, String> {
+    if raw.trim().is_empty() {
+        return Err("文件或文件夹不存在".into());
     }
-    open_existing_path(path.into()).await
+    let joined = std::env::current_dir()
+        .map_err(|err| err.to_string())?
+        .join(raw);
+    if !joined.exists() {
+        return Err("文件或文件夹不存在".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let normalized = joined
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .replace('/', "\\");
+        return Ok(PathBuf::from(normalized));
+    }
+    #[cfg(not(target_os = "windows"))]
+    Ok(joined)
 }
 
 async fn open_existing_path(path: PathBuf) -> Result<(), String> {
     // 使用绝对路径单独传参，文件名中的空格和选项字符按字面量处理。
-    let path = std::env::current_dir()
-        .map_err(|err| err.to_string())?
-        .join(path);
+    let path = normalize_existing_os_path(&path.to_string_lossy())?;
     #[cfg(target_os = "macos")]
     let program = "open";
     #[cfg(target_os = "windows")]
@@ -126,6 +150,69 @@ async fn open_existing_path(path: PathBuf) -> Result<(), String> {
             Ok(())
         } else {
             Err(format!("系统无法打开路径（{status}）"))
+        }
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+async fn reveal_existing_path(path: PathBuf) -> Result<(), String> {
+    let abs_path = normalize_existing_os_path(&path.to_string_lossy())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        {
+            let status = Command::new("open")
+                .arg("-R")
+                .arg(&abs_path)
+                .status()
+                .map_err(|err| err.to_string())?;
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(format!("访达无法定位该路径（{status}）"))
+            };
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+
+            let clean = abs_path
+                .to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .replace('/', "\\");
+            if clean.contains('"')
+                || clean.contains('\0')
+                || clean.contains('\r')
+                || clean.contains('\n')
+            {
+                return Err("路径包含不支持的特殊字符".into());
+            }
+            let status = Command::new("explorer.exe")
+                .raw_arg(format!("/select,\"{clean}\""))
+                .status()
+                .map_err(|err| err.to_string())?;
+            return if status.success() || status.code() == Some(1) {
+                Ok(())
+            } else {
+                Err(format!("资源管理器无法定位该路径（{status}）"))
+            };
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let target = if abs_path.is_file() {
+                abs_path.parent().unwrap_or(&abs_path).to_path_buf()
+            } else {
+                abs_path
+            };
+            let status = Command::new("xdg-open")
+                .arg(target)
+                .status()
+                .map_err(|err| err.to_string())?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("文件管理器无法定位该路径（{status}）"))
+            }
         }
     })
     .await
@@ -206,7 +293,8 @@ pub fn run() {
             pick_directory,
             pick_file,
             open_app_bin_dir,
-            open_path_in_os
+            open_path_in_os,
+            reveal_path_in_os
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

@@ -56,7 +56,7 @@ class AstAudioSetAdapter:
 
     name = AST_MODEL_ID
     window_ms = 6000
-    step_ms = 2000
+    step_ms = 4000
     sample_rate = 16000
 
     def __init__(

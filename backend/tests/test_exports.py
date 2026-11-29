@@ -332,7 +332,7 @@ def test_export_live_progress_and_eta_aggregation(sandbox_env, test_db_factory, 
     try:
         res = admin_client.get("/api/exports/jobs")
         assert res.status_code == 200
-        jobs = res.json()
+        jobs = res.json()["items"]
         target_job = next(j for j in jobs if j["id"] == job_id)
         assert target_job["progress"] == 0.75
         assert target_job["eta_seconds"] == 12
@@ -509,3 +509,140 @@ def test_execute_ffmpeg_clip_three_tier_fallback_and_cancel(monkeypatch, tmp_pat
             video_codec="h264",
         )
     assert len(attempts) == 1
+
+
+def test_export_jobs_pagination_default_crf_23_out_of_range_crf_and_delete_cancelled(
+    admin_client, sandbox_env, test_db_factory, monkeypatch
+):
+    from app.db.models import EditSegment, ExportFile, ExportJob, Project, ProjectStatus, SourceFile
+    from app.services import ffmpeg_exporter
+    from app.workers import tasks as worker_tasks
+
+    monkeypatch.setattr(
+        worker_tasks.run_export_job_task,
+        "delay",
+        lambda *_args, **_kwargs: type("DummyAsync", (), {"id": "mock-celery-id"})(),
+    )
+    monkeypatch.setattr(ffmpeg_exporter, "_ENCODER_CACHE", {})
+    monkeypatch.setattr(
+        ffmpeg_exporter,
+        "_encoder_really_available",
+        lambda _bin, encoder: encoder == "h264_nvenc",
+    )
+
+    exp_dir: Path = sandbox_env["exp_dir"]
+    rec_dir: Path = sandbox_env["rec_dir"]
+    src_video = rec_dir / "alpha.mp4"
+
+    # Default CRF is 23, and out-of-slider values like 0 and 51 work cleanly.
+    default_req = CreateExportRequest(confirmed_by_user=True)
+    assert default_req.crf == 23
+    low_args = ffmpeg_exporter.build_ffmpeg_clip_args(
+        "ffmpeg", src_video, exp_dir / "low.mp4", start_ms=0, end_ms=5000, crf=0
+    )
+    high_args = ffmpeg_exporter.build_ffmpeg_clip_args(
+        "ffmpeg", src_video, exp_dir / "high.mp4", start_ms=0, end_ms=5000, crf=51
+    )
+    assert low_args[low_args.index("-cq") : low_args.index("-cq") + 2] == ["-cq", "0"]
+    assert high_args[high_args.index("-cq") : high_args.index("-cq") + 2] == ["-cq", "51"]
+
+    with test_db_factory() as db:
+        sf = SourceFile(
+            relative_path="alpha.mp4",
+            file_name="alpha.mp4",
+            extension="mp4",
+            file_size=1024,
+            mtime_ns=456,
+            duration_ms=120_000,
+        )
+        db.add(sf)
+        db.flush()
+        project = Project(
+            source_file_id=sf.id,
+            title="Export Pagination Delete Test",
+            status=ProjectStatus.CONFIRMED.value,
+        )
+        db.add(project)
+        db.flush()
+        seg = EditSegment(
+            project_id=project.id,
+            sort_order=1,
+            title="Clip 1",
+            start_ms=0,
+            end_ms=30_000,
+            label="singing",
+            is_confirmed=True,
+        )
+        db.add(seg)
+        db.flush()
+
+        preserved_file = exp_dir / "keep_me.mp4"
+        preserved_file.write_bytes(b"keep-disk-bytes")
+
+        jobs = []
+        for idx, st in enumerate(("queued", "running", "completed", "failed", "cancelled")):
+            job = ExportJob(
+                project_id=project.id,
+                confirmed_by_user=True,
+                output_subfolder=f"sub_{idx}",
+                export_mode="encode",
+                video_codec="h264",
+                audio_codec="aac",
+                crf=0 if idx == 0 else (51 if idx == 4 else None),
+                conflict_policy="rename",
+                status=st,
+                total_items=1,
+                completed_items=1 if st == "completed" else 0,
+                failed_items=1 if st == "failed" else 0,
+            )
+            db.add(job)
+            db.flush()
+            db.add(
+                ExportFile(
+                    export_job_id=job.id,
+                    edit_segment_id=seg.id,
+                    relative_output_path="keep_me.mp4",
+                    status="completed" if st == "cancelled" else st,
+                    verified_ok=True,
+                )
+            )
+            jobs.append(job)
+        db.commit()
+        ids_by_status = {j.status: j.id for j in jobs}
+
+    # Verify pagination (page=1 and page=2 with page_size=2) and newest-first order
+    p1 = admin_client.get("/api/exports/jobs?page=1&page_size=2")
+    assert p1.status_code == 200
+    d1 = p1.json()
+    assert d1["total"] == 5
+    assert d1["page"] == 1
+    assert d1["page_size"] == 2
+    assert len(d1["items"]) == 2
+    assert [it["id"] for it in d1["items"]] == [
+        ids_by_status["cancelled"],
+        ids_by_status["failed"],
+    ]
+    assert d1["items"][0]["crf"] == 51
+
+    p3 = admin_client.get("/api/exports/jobs?page=3&page_size=2")
+    assert p3.status_code == 200
+    assert [it["id"] for it in p3.json()["items"]] == [ids_by_status["queued"]]
+    assert p3.json()["items"][0]["crf"] == 0
+
+    # Reject delete for non-cancelled statuses
+    for forbidden_status in ("queued", "running", "completed", "failed"):
+        resp = admin_client.delete(f"/api/exports/jobs/{ids_by_status[forbidden_status]}")
+        assert resp.status_code == 409
+
+    # Missing job -> 404
+    assert admin_client.delete("/api/exports/jobs/999999").status_code == 404
+
+    # Delete cancelled job succeeds and preserves disk files
+    del_resp = admin_client.delete(f"/api/exports/jobs/{ids_by_status['cancelled']}")
+    assert del_resp.status_code == 200
+    assert del_resp.json() == {"deleted": True, "files_preserved": True}
+    assert preserved_file.is_file() and preserved_file.read_bytes() == b"keep-disk-bytes"
+
+    after = admin_client.get("/api/exports/jobs?page=1&page_size=10").json()
+    assert after["total"] == 4
+    assert all(it["id"] != ids_by_status["cancelled"] for it in after["items"])

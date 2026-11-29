@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
-import { isTauriRuntime } from "@/lib/desktop";
+import { isTauriRuntime, openPathInOs, revealPathInOs } from "@/lib/desktop";
 
 export function useDesktopDirectory(kind: "recording" | "export") {
   const desktop = isTauriRuntime();
@@ -28,4 +28,20 @@ export function useDesktopAiAvailable() {
     enabled: desktop,
   });
   return desktop ? query.data : true;
+}
+
+export async function openManagedPath(
+  kind: "recordings" | "exports",
+  relativePath: string,
+  action: "open" | "reveal",
+  fallbackParent = false
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const resolved = await api.resolveDesktopPath(kind, relativePath, fallbackParent);
+  const cleaned = relativePath.trim().replace(/^[/\\]+|[/\\]+$/g, "");
+  if (action === "reveal" && cleaned !== "" && !(resolved.is_dir && fallbackParent)) {
+    await revealPathInOs(resolved.absolute_path);
+    return;
+  }
+  await openPathInOs(resolved.absolute_path);
 }

@@ -452,7 +452,7 @@ def test_videotoolbox_parameters_and_cpu_retry(monkeypatch, tmp_path, codec, pre
     encoder = f"{prefix}_videotoolbox"
     assert tried == [f"{prefix}_nvenc", encoder]
     assert args[args.index("-c:v") + 1] == encoder
-    assert args[args.index("-q:v") + 1] == "65"
+    assert args[args.index("-q:v") + 1] == "59"
     assert {"cuda", "-hwaccel", "-rc", "-spatial-aq"}.isdisjoint(args)
 
     attempts = []
@@ -735,7 +735,7 @@ def test_local_media_tasks_without_redis(admin_client, sandbox_env, test_db_fact
     assert (
         admin_client.post(f"{path}/exports", json={"confirmed_by_user": False}).status_code == 400
     )
-    assert admin_client.get("/api/exports/jobs").json() == []
+    assert admin_client.get("/api/exports/jobs").json()["items"] == []
     active_path = "/api/system/active-tasks"
     idle = {
         "analysis_active": 0,
@@ -1011,3 +1011,83 @@ def test_sync_waveform_uses_counted_media_pool_and_shares_work(
         release.set()
         runner.shutdown_and_cancel()
         local_runner.reset_shutdown_event()
+
+
+def test_desktop_resolve_path_security_and_parent_fallback(admin_client, sandbox_env):
+    settings = sandbox_env["settings"]
+    rec_dir: Path = sandbox_env["rec_dir"]
+    exp_dir: Path = sandbox_env["exp_dir"]
+
+    # Web mode must strictly reject host path resolution.
+    settings.desktop_mode = False
+    web_resp = admin_client.get(
+        "/api/files/desktop-resolve", params={"kind": "recordings", "path": "alpha.mp4"}
+    )
+    assert web_resp.status_code == 403
+
+    # Desktop mode resolves safe files/folders and falls back only on 404 when requested.
+    settings.desktop_mode = True
+    rec_file = admin_client.get(
+        "/api/files/desktop-resolve", params={"kind": "recordings", "path": "alpha.mp4"}
+    )
+    assert rec_file.status_code == 200
+    assert rec_file.json() == {
+        "absolute_path": str((rec_dir / "alpha.mp4").resolve()),
+        "is_dir": False,
+    }
+
+    exp_file = admin_client.get(
+        "/api/files/desktop-resolve",
+        params={"kind": "exports", "path": "20261128_120000/01_test.mp4"},
+    )
+    assert exp_file.status_code == 200
+    assert exp_file.json() == {
+        "absolute_path": str((exp_dir / "20261128_120000/01_test.mp4").resolve()),
+        "is_dir": False,
+    }
+
+    missing_no_fb = admin_client.get(
+        "/api/files/desktop-resolve",
+        params={"kind": "exports", "path": "20261128_120000/missing.mp4"},
+    )
+    assert missing_no_fb.status_code == 404
+
+    missing_fb = admin_client.get(
+        "/api/files/desktop-resolve",
+        params={
+            "kind": "exports",
+            "path": "20261128_120000/missing.mp4",
+            "fallback_parent": "true",
+        },
+    )
+    assert missing_fb.status_code == 200
+    assert missing_fb.json() == {
+        "absolute_path": str((exp_dir / "20261128_120000").resolve()),
+        "is_dir": True,
+    }
+
+    deep_missing_fb = admin_client.get(
+        "/api/files/desktop-resolve",
+        params={
+            "kind": "exports",
+            "path": "missing_dir/nested/clip.mp4",
+            "fallback_parent": "true",
+        },
+    )
+    assert deep_missing_fb.status_code == 200
+    assert deep_missing_fb.json() == {
+        "absolute_path": str(exp_dir.resolve()),
+        "is_dir": True,
+    }
+
+    for bad_path in ("../outside/secret_host_file.txt", "escape_file.mp4", "escape_dir"):
+        for fallback in ("false", "true"):
+            bad = admin_client.get(
+                "/api/files/desktop-resolve",
+                params={
+                    "kind": "recordings",
+                    "path": bad_path,
+                    "fallback_parent": fallback,
+                },
+            )
+            assert bad.status_code == 403

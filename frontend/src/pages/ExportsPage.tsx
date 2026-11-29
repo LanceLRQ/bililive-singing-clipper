@@ -4,31 +4,41 @@ import {
   ArrowUp,
   CheckCircle2,
   ChevronRight,
+  ExternalLink,
   FileVideo,
   Folder,
+  FolderOpen,
+  Play,
   RefreshCw,
   RotateCw,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { StatusBadge } from "@/components/StatusBadge";
 import { DesktopDirectoryAction } from "@/components/DesktopDirectoryAction";
-import { useDesktopDirectory } from "@/lib/desktopQueries";
+import { getFileManagerLabel, isTauriRuntime } from "@/lib/desktop";
+import { openManagedPath, useDesktopDirectory } from "@/lib/desktopQueries";
 import { formatBytes, formatDateTime, formatDuration, formatEta } from "@/lib/format";
 
 export function ExportsPage() {
+  const desktop = isTauriRuntime();
+  const fmLabel = getFileManagerLabel();
   const directory = useDesktopDirectory("export");
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<"jobs" | "files">("jobs");
+  const [jobsPage, setJobsPage] = useState(1);
+  const [jobsPageSize, setJobsPageSize] = useState(10);
   const [currentPath, setCurrentPath] = useState("");
   const [page, setPage] = useState(1);
+  const [banner, setBanner] = useState<string | null>(null);
 
-  const { data: jobs, isLoading: jobsLoading, error: jobsError, refetch: refetchJobs } = useQuery({
-    queryKey: ["exports", "jobs"],
-    queryFn: () => api.listExportJobs(),
+  const { data: jobsData, isLoading: jobsLoading, error: jobsError, refetch: refetchJobs } = useQuery({
+    queryKey: ["exports", "jobs", jobsPage, jobsPageSize],
+    queryFn: () => api.listExportJobs({ page: jobsPage, page_size: jobsPageSize }),
     refetchInterval: (query) => {
-      const list = query.state.data ?? [];
+      const list = query.state.data?.items ?? [];
       return list.some((j) => j.status === "queued" || j.status === "running") ? 1000 : false;
     },
   });
@@ -49,6 +59,9 @@ export function ExportsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["exports", "jobs"] });
     },
+    onError: (err) => {
+      setBanner(err instanceof ApiError ? err.message : "重试导出任务失败");
+    },
   });
 
   const cancelMutation = useMutation({
@@ -56,12 +69,46 @@ export function ExportsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["exports", "jobs"] });
     },
+    onError: (err) => {
+      setBanner(err instanceof ApiError ? err.message : "取消导出任务失败");
+    },
   });
+
+  const deleteMutation = useMutation({
+    mutationFn: (jobId: number) => api.deleteExportJob(jobId),
+    onSuccess: () => {
+      const remainingOnPage = (jobsData?.items.length ?? 0) - 1;
+      if (remainingOnPage <= 0 && jobsPage > 1) {
+        setJobsPage((p) => Math.max(1, p - 1));
+      }
+      queryClient.invalidateQueries({ queryKey: ["exports", "jobs"] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      setBanner("已删除已取消的导出任务记录，硬盘上的文件均保持不变。");
+    },
+    onError: (err) => {
+      setBanner(err instanceof ApiError ? err.message : "删除导出任务失败");
+    },
+  });
+
+  const handleOpenDesktop = (
+    relativePath: string,
+    action: "open" | "reveal",
+    fallbackParent = false
+  ) => {
+    void openManagedPath("exports", relativePath, action, fallbackParent).catch((err) => {
+      setBanner(err instanceof Error ? err.message : String(err));
+    });
+  };
 
   const enterDir = (path: string) => {
     setCurrentPath(path);
     setPage(1);
   };
+
+  const jobs = jobsData?.items ?? [];
+  const jobsTotal = jobsData?.total ?? 0;
+  const jobsTotalPages = Math.max(1, Math.ceil(jobsTotal / jobsPageSize));
+  const filesTotalPages = filesData ? Math.max(1, Math.ceil(filesData.total / filesData.page_size)) : 1;
 
   return (
     <div className="space-y-4">
@@ -92,7 +139,7 @@ export function ExportsPage() {
                   : "text-[var(--muted)] hover:text-[var(--text)]"
               }`}
             >
-              导出任务 ({jobs?.length ?? 0})
+              导出任务 ({jobsTotal})
             </button>
             <button
               type="button"
@@ -119,13 +166,25 @@ export function ExportsPage() {
       </div>
 
       {directory.error && <p role="alert" className="text-sm text-[var(--danger-fg)]">{directory.error.message}</p>}
+      {banner && (
+        <div className="rounded-md border border-[var(--info-border)] bg-[var(--info-bg)] px-3.5 py-2 text-[13px] text-[var(--info-fg)] flex items-center justify-between gap-2">
+          <span>{banner}</span>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="text-[var(--info-fg)] hover:underline shrink-0"
+          >
+            关闭
+          </button>
+        </div>
+      )}
       {tab === "jobs" ? (
         <div className="space-y-3">
           {jobsLoading ? (
             <div className="p-6 text-sm text-[var(--faint)]">加载导出任务...</div>
           ) : jobsError ? (
             <p role="alert" className="p-6 text-sm text-[var(--danger-fg)]">{jobsError.message}</p>
-          ) : !jobs || jobs.length === 0 ? (
+          ) : jobs.length === 0 ? (
             <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-sm text-[var(--faint)]">
               暂无导出任务。请在项目详情页确认剪辑区间后点击「确认并导出」。
             </div>
@@ -203,12 +262,23 @@ export function ExportsPage() {
                         </div>
                         <div className="text-xs text-[var(--faint)] tabular-nums">
                           分组：{job.output_subfolder || "(根目录)"} · 模式 {job.export_mode} (
-                          {job.video_codec}/{job.audio_codec}) · 完成 {job.completed_items}/
-                          {job.total_items} · {formatDateTime(job.created_at)}
+                          {job.video_codec}/{job.audio_codec}
+                          {job.export_mode === "encode" && job.crf !== null ? ` · CQ ${job.crf}` : ""}) · 完成{" "}
+                          {job.completed_items}/{job.total_items} · {formatDateTime(job.created_at)}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        {desktop && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDesktop(job.output_subfolder, "open", true)}
+                            title={`在${fmLabel}中打开输出文件夹`}
+                            className="h-7 inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-[var(--text)] hover:bg-[var(--raised)]"
+                          >
+                            <FolderOpen className="h-3.5 w-3.5" /> 打开文件夹
+                          </button>
+                        )}
                         {(job.status === "queued" || job.status === "running") && (
                           <button
                             type="button"
@@ -225,6 +295,25 @@ export function ExportsPage() {
                             className="h-7 inline-flex items-center gap-1 rounded border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2.5 text-[var(--warn-fg)] hover:bg-[var(--warn-bg-hover)]"
                           >
                             <RotateCw className="h-3.5 w-3.5" /> 重试失败项
+                          </button>
+                        )}
+                        {job.status === "cancelled" && (
+                          <button
+                            type="button"
+                            disabled={deleteMutation.isPending}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `确定删除已取消的导出任务 #${job.id}？仅删除任务记录，不会删除硬盘上的文件。`
+                                )
+                              ) {
+                                deleteMutation.mutate(job.id);
+                              }
+                            }}
+                            title="删除任务记录（保留磁盘文件）"
+                            className="h-7 inline-flex items-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--ground)] px-2.5 text-[var(--danger-fg)] hover:bg-[var(--danger-bg)] disabled:opacity-40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> 删除
                           </button>
                         )}
                       </div>
@@ -286,7 +375,7 @@ export function ExportsPage() {
                             <span className="relative z-10 w-full sm:w-auto sm:min-w-0 sm:flex-1 text-[var(--text)] truncate">
                               {f.relative_output_path}
                             </span>
-                            <div className="relative z-10 shrink-0 flex items-center gap-3 text-xs tabular-nums text-[var(--faint)]">
+                            <div className="relative z-10 shrink-0 flex flex-wrap items-center gap-3 text-xs tabular-nums text-[var(--faint)]">
                               {displayDurationMs !== null && displayDurationMs !== undefined && (
                                 <span>{formatDuration(displayDurationMs)}</span>
                               )}
@@ -321,6 +410,28 @@ export function ExportsPage() {
                                   {f.error_message || statusLabel}
                                 </span>
                               )}
+                              {desktop && (f.status === "completed" || f.status === "skipped") && (
+                                <span className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenDesktop(f.relative_output_path, "open")}
+                                    title="使用默认播放器打开切片文件"
+                                    className="inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--surface)] px-2 py-0.5 text-[11px] text-[var(--text)] hover:bg-[var(--raised)]"
+                                  >
+                                    <Play className="h-3 w-3" /> 打开
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOpenDesktop(f.relative_output_path, "reveal", true)
+                                    }
+                                    title={`在${fmLabel}中定位切片文件`}
+                                    className="inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--surface)] px-2 py-0.5 text-[11px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)]"
+                                  >
+                                    <FolderOpen className="h-3 w-3" /> 定位
+                                  </button>
+                                </span>
+                              )}
                             </div>
                           </div>
                         );
@@ -331,35 +442,89 @@ export function ExportsPage() {
               );
             })
           )}
+
+          {jobsTotal > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[var(--faint)] tabular-nums">
+              <span>
+                第 {jobsPage} / {jobsTotalPages} 页 · 共 {jobsTotal} 条任务
+              </span>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1.5">
+                  <span>每页</span>
+                  <select
+                    aria-label="每页显示任务数"
+                    value={jobsPageSize}
+                    onChange={(e) => {
+                      setJobsPageSize(Number(e.target.value));
+                      setJobsPage(1);
+                    }}
+                    className="h-7 rounded border border-[var(--control)] bg-[var(--surface)] px-2 text-[var(--text)]"
+                  >
+                    <option value={10}>10</option>
+                    <option value={20}>20</option>
+                    <option value={50}>50</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  disabled={jobsPage <= 1}
+                  onClick={() => setJobsPage((p) => Math.max(1, p - 1))}
+                  className="h-7 rounded border border-[var(--control)] px-2.5 text-[var(--text)] disabled:opacity-40"
+                >
+                  上一页
+                </button>
+                <button
+                  type="button"
+                  disabled={jobsPage >= jobsTotalPages}
+                  onClick={() => setJobsPage((p) => Math.min(jobsTotalPages, p + 1))}
+                  className="h-7 rounded border border-[var(--control)] px-2.5 text-[var(--text)] disabled:opacity-40"
+                >
+                  下一页
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <>
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 flex flex-wrap items-center gap-1.5 text-[13px]">
-            {filesData?.parent_path !== null && filesData?.parent_path !== undefined && (
-              <button
-                type="button"
-                onClick={() => enterDir(filesData.parent_path ?? "")}
-                className="h-7 inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)]"
-              >
-                <ArrowUp className="h-3.5 w-3.5" /> 上级
-              </button>
-            )}
-            {filesData?.breadcrumbs.map((crumb, idx) => (
-              <span key={crumb.path} className="inline-flex items-center gap-1">
-                {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-[var(--faint)]" />}
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 flex flex-wrap items-center justify-between gap-2 text-[13px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {filesData?.parent_path !== null && filesData?.parent_path !== undefined && (
                 <button
                   type="button"
-                  onClick={() => enterDir(crumb.path)}
-                  className={`rounded px-2 py-1 hover:bg-[var(--raised)] ${
-                    idx === filesData.breadcrumbs.length - 1
-                      ? "text-[var(--text)] font-medium bg-[var(--active)]"
-                      : "text-[var(--muted)]"
-                  }`}
+                  onClick={() => enterDir(filesData.parent_path ?? "")}
+                  className="h-7 inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--raised)] px-2 text-[var(--text)] hover:bg-[var(--active)]"
                 >
-                  {crumb.name}
+                  <ArrowUp className="h-3.5 w-3.5" /> 上级
                 </button>
-              </span>
-            ))}
+              )}
+              {filesData?.breadcrumbs.map((crumb, idx) => (
+                <span key={crumb.path} className="inline-flex items-center gap-1">
+                  {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-[var(--faint)]" />}
+                  <button
+                    type="button"
+                    onClick={() => enterDir(crumb.path)}
+                    className={`rounded px-2 py-1 hover:bg-[var(--raised)] ${
+                      idx === filesData.breadcrumbs.length - 1
+                        ? "text-[var(--text)] font-medium bg-[var(--active)]"
+                        : "text-[var(--muted)]"
+                    }`}
+                  >
+                    {crumb.name}
+                  </button>
+                </span>
+              ))}
+            </div>
+            {desktop && directory.ready && (
+              <button
+                type="button"
+                onClick={() => handleOpenDesktop(currentPath, "open")}
+                title={`在${fmLabel}中打开当前文件夹`}
+                className="h-7 inline-flex items-center gap-1.5 rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-xs text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)]"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> 打开当前文件夹
+              </button>
+            )}
           </div>
 
           <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
@@ -380,6 +545,7 @@ export function ExportsPage() {
                     <th className="px-3.5 py-2.5 font-normal">名称</th>
                     <th className="px-3.5 py-2.5 font-normal text-right">大小</th>
                     <th className="px-3.5 py-2.5 font-normal text-right">修改时间</th>
+                    {desktop && <th className="px-3.5 py-2.5 font-normal text-right">操作</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--rule)]">
@@ -408,12 +574,70 @@ export function ExportsPage() {
                       <td className="px-3.5 py-3 text-right text-[var(--faint)] tabular-nums">
                         {formatDateTime(item.mtime)}
                       </td>
+                      {desktop && (
+                        <td className="px-3.5 py-3 text-right whitespace-nowrap space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDesktop(item.relative_path, "open")}
+                            title={
+                              item.entry_type === "dir"
+                                ? `在${fmLabel}中打开文件夹`
+                                : "使用默认播放器打开"
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 py-1 text-xs text-[var(--text)] hover:bg-[var(--active)]"
+                          >
+                            {item.entry_type === "dir" ? (
+                              <>
+                                <ExternalLink className="h-3 w-3" /> 打开文件夹
+                              </>
+                            ) : (
+                              <>
+                                <Play className="h-3 w-3" /> 播放
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDesktop(item.relative_path, "reveal")}
+                            title={`在${fmLabel}中定位`}
+                            className="inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--active)]"
+                          >
+                            <FolderOpen className="h-3 w-3" /> 定位
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
               </table>
             )}
           </div>
+
+          {filesTotalPages > 1 && (
+            <div className="flex items-center justify-between text-xs text-[var(--faint)] tabular-nums">
+              <span>
+                第 {page} / {filesTotalPages} 页 · 共 {filesData?.total ?? 0} 项
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="h-7 rounded border border-[var(--control)] px-2.5 text-[var(--text)] disabled:opacity-40"
+                >
+                  上一页
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= filesTotalPages}
+                  onClick={() => setPage((p) => Math.min(filesTotalPages, p + 1))}
+                  className="h-7 rounded border border-[var(--control)] px-2.5 text-[var(--text)] disabled:opacity-40"
+                >
+                  下一页
+                </button>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

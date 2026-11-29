@@ -57,8 +57,8 @@ class SettingsOut(BaseModel):
     export_conflict_policy: str
     ai_model_profile: str
     ai_device_preference: str
-    auto_clip_min_duration_sec: int = 120
-    auto_clip_max_duration_sec: int = 300
+    auto_clip_min_duration_sec: int = 90
+    auto_clip_max_duration_sec: int = 360
     recording_filename_pattern: str = ""
     recording_dir_pattern: str = ""
 
@@ -474,7 +474,7 @@ class ExportPreviewRequest(BaseModel):
     export_mode: Literal["encode", "copy", "audio_only"] = "encode"
     video_codec: str = "h264"
     audio_codec: str = "aac"
-    crf: int = Field(default=20, ge=10, le=40)
+    crf: int = Field(default=23, ge=0, le=51)
     conflict_policy: Literal["rename", "overwrite", "skip"] | None = None
     output_subfolder: str | None = Field(default=None, max_length=128)
 
@@ -525,6 +525,23 @@ class ExportJobDetailOut(ExportJobOut):
     error_message: str | None
     started_at: datetime | None
     files: list[ExportFileOut] = Field(default_factory=list)
+
+
+class ExportJobListResponse(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    items: list[ExportJobDetailOut]
+
+
+class DeleteExportJobResponse(BaseModel):
+    deleted: bool = True
+    files_preserved: bool = True
+
+
+class DesktopResolvePathResponse(BaseModel):
+    absolute_path: str
+    is_dir: bool
 
 
 

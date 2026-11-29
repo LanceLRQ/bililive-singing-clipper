@@ -87,6 +87,18 @@ export async function openPathInOs(path: string): Promise<void> {
   if (isTauriRuntime()) await invoke("open_path_in_os", { path });
 }
 
+export async function revealPathInOs(path: string): Promise<void> {
+  if (isTauriRuntime()) await invoke("reveal_path_in_os", { path });
+}
+
+export function getFileManagerLabel(): string {
+  if (typeof navigator === "undefined") return "文件管理器";
+  const ua = navigator.userAgent.toLowerCase();
+  if (ua.includes("mac")) return "访达";
+  if (ua.includes("win")) return "资源管理器";
+  return "文件管理器";
+}
+
 export async function getSidecarLogs(): Promise<string[]> {
   return isTauriRuntime() ? invoke("get_sidecar_logs") : [];
 }

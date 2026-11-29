@@ -420,3 +420,20 @@ export interface ExportJobDetail extends ExportJob {
   started_at: string | null;
   files: ExportFileItem[];
 }
+
+export interface ExportJobListResponse {
+  total: number;
+  page: number;
+  page_size: number;
+  items: ExportJobDetail[];
+}
+
+export interface DeleteExportJobResponse {
+  deleted: boolean;
+  files_preserved: boolean;
+}
+
+export interface DesktopResolvePathResponse {
+  absolute_path: string;
+  is_dir: boolean;
+}

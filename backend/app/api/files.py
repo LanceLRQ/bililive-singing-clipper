@@ -1,3 +1,4 @@
+from pathlib import PurePosixPath
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -10,13 +11,19 @@ from app.db.session import get_db
 from app.schemas import (
     AnalyzeFileRequest,
     AnalyzeFilesBatchRequest,
+    DesktopResolvePathResponse,
     FileBrowserResponse,
     FilePreviewOut,
     ProbeFileRequest,
     SourceFileOut,
     StartAnalysisResponse,
 )
-from app.security.path_guard import SUPPORTED_VIDEO_EXTENSIONS, PathSecurityError, resolve_subpath
+from app.security.path_guard import (
+    SUPPORTED_VIDEO_EXTENSIONS,
+    PathSecurityError,
+    normalize_relative_subpath,
+    resolve_subpath,
+)
 from app.services.analysis_service import start_project_analysis, to_analysis_run_out
 from app.services.file_browser import list_directory_entries
 from app.services.media_stream import stream_video_response
@@ -180,6 +187,60 @@ def stream_recording_file(
         request.headers.get("range"),
         head_only=request.method == "HEAD",
     )
+
+
+@router.get("/desktop-resolve", response_model=DesktopResolvePathResponse)
+def resolve_desktop_path(
+    kind: Literal["recordings", "exports"] = Query(...),
+    path: str = Query(default="", max_length=1024),
+    fallback_parent: bool = Query(default=False),
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> DesktopResolvePathResponse:
+    if not settings.desktop_mode:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="仅桌面模式支持打开本地文件或文件夹",
+        )
+    if kind == "recordings":
+        base_dir = get_validated_recording_dir(db, settings)
+        allowed_roots = get_effective_recording_roots(db, settings, base_dir)
+    else:
+        base_dir = get_validated_export_dir(db, settings)
+        allowed_roots = get_effective_export_roots(db, settings, base_dir)
+
+    try:
+        resolved_path, _ = resolve_subpath(
+            base_dir, path, allowed_roots, must_exist=True
+        )
+        return DesktopResolvePathResponse(
+            absolute_path=str(resolved_path),
+            is_dir=resolved_path.is_dir(),
+        )
+    except PathSecurityError as exc:
+        if not fallback_parent or exc.status_code != 404:
+            raise
+        posix_rel = normalize_relative_subpath(path)
+        candidate: PurePosixPath = posix_rel.parent
+        while True:
+            rel_str = "" if str(candidate) == "." else candidate.as_posix()
+            try:
+                fallback_dir, _ = resolve_subpath(
+                    base_dir,
+                    rel_str,
+                    allowed_roots,
+                    must_exist=True,
+                    require_dir=True,
+                )
+                return DesktopResolvePathResponse(
+                    absolute_path=str(fallback_dir),
+                    is_dir=fallback_dir.is_dir(),
+                )
+            except PathSecurityError as inner_exc:
+                if inner_exc.status_code != 404 or str(candidate) == ".":
+                    raise
+                candidate = candidate.parent
 
 
 @router.post("/analyze", response_model=StartAnalysisResponse)

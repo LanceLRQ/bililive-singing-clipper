@@ -59,17 +59,50 @@ def _needs_ast_review(win: WindowPrediction) -> bool:
     s_sing = float(win.scores.get("singing_music", 0.0))
     s_speech_noise = float(win.scores.get("speech_noise", 0.0))
     s_speech_bgm = float(win.scores.get("speech_music", 0.0))
+    s_none = float(win.scores.get("none", 0.0))
     if win.energy_rms > 0 and win.energy_rms < 0.004:
         return False
-    # Review ambiguous frames, potential acapella (classified by SMAD as speech_noise),
-    # or borderline singing frames.
-    if s_speech_noise >= 0.40 and s_speech_bgm < 0.45:
+    if s_sing >= 0.78 and s_sing > s_speech_bgm + s_speech_noise:
+        return False
+    # Review speech_music, potential acapella, borderline singing, or low-volume accompaniment.
+    if s_speech_bgm >= 0.30:
         return True
-    if 0.35 <= s_sing < 0.75:
+    if s_speech_noise >= 0.35:
         return True
-    if max(s_sing, s_speech_noise, s_speech_bgm, float(win.scores.get("none", 0.0))) < 0.55:
+    if 0.25 <= s_sing < 0.78:
+        return True
+    if s_none >= 0.40 and (s_sing + s_speech_bgm >= 0.15 or win.energy_rms >= 0.02):
+        return True
+    if max(s_sing, s_speech_noise, s_speech_bgm, s_none) < 0.55:
         return True
     return False
+
+
+def _coalesce_ast_review_ranges(
+    windows: list[WindowPrediction], min_step_ms: int = 4000
+) -> list[tuple[int, int]]:
+    """Coalesce adjacent 2s-stride SMAD review windows into ~4s non-redundant AST slices."""
+    candidates = sorted(
+        (w for w in windows if _needs_ast_review(w)),
+        key=lambda w: (w.start_ms, w.end_ms),
+    )
+    if not candidates:
+        return []
+
+    coalesced: list[tuple[int, int]] = []
+    cur_start = int(candidates[0].start_ms)
+    cur_end = int(candidates[0].end_ms)
+    for win in candidates[1:]:
+        w_start = int(win.start_ms)
+        w_end = int(win.end_ms)
+        if w_start < cur_start + min_step_ms and w_start <= cur_end:
+            cur_end = max(cur_end, w_end)
+        else:
+            coalesced.append((cur_start, cur_end))
+            cur_start = w_start
+            cur_end = w_end
+    coalesced.append((cur_start, cur_end))
+    return coalesced
 
 
 def _window_to_dict(win: WindowPrediction) -> dict:
@@ -162,7 +195,7 @@ def run_chunked_analysis(
             if model_profile == "smad_plus_ast_full":
                 ast = ast_adapter.predict_pcm(samples, offset_ms, sample_rate=16000, device=device)
             else:
-                review = [(w.start_ms, w.end_ms) for w in smad if _needs_ast_review(w)]
+                review = _coalesce_ast_review_ranges(smad)
                 if review:
                     ast = ast_adapter.predict_pcm(
                         samples,

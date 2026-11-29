@@ -84,6 +84,19 @@ def fuse_predictions(
             if aux is not None:
                 ast_sing = float(aux.scores.get("singing", 0.0))
                 ast_speech = float(aux.scores.get("speech", 0.0))
+                if ast_speech >= 0.62 and ast_sing < 0.15 and s_sing < 0.78:
+                    fused.append(
+                        FusedWindow(
+                            start_ms=win.start_ms,
+                            end_ms=win.end_ms,
+                            label=SegmentLabel.SPEECH.value,
+                            confidence=round(max(s_sing, ast_speech), 4),
+                            model_name=model_label,
+                            needs_review=True,
+                            raw_scores=raw,
+                        )
+                    )
+                    continue
                 if ast_speech > 0.65 and ast_sing < 0.25:
                     fused.append(
                         FusedWindow(
@@ -111,7 +124,7 @@ def fuse_predictions(
             )
             continue
 
-        # Case 2: Auxiliary AST evidence for acapella / humming without strong accompaniment.
+        # Case 2: Auxiliary AST evidence for acapella, accompanied singing rescue, speech, and BGM.
         if aux is not None:
             ast_sing = float(aux.scores.get("singing", 0.0))
             ast_aca = float(aux.scores.get("acapella_humming", 0.0))
@@ -123,6 +136,10 @@ def fuse_predictions(
                 (ast_aca >= 0.30 or ast_sing >= 0.45)
                 and ast_music < 0.38
                 and vocal_melody >= ast_speech * 0.90
+            ) or (
+                (ast_aca >= 0.20 or ast_sing >= 0.22)
+                and ast_music < 0.35
+                and (vocal_melody >= ast_speech * 0.60 or ast_speech < 0.30)
             ):
                 conf = round(min(0.99, max(vocal_melody, (vocal_melody + s_sing) / 1.5)), 4)
                 fused.append(
@@ -138,13 +155,81 @@ def fuse_predictions(
                 )
                 continue
 
-            if ast_sing >= 0.50 and ast_music >= 0.40 and ast_sing > ast_speech * 1.1:
+            if (
+                ast_music >= 0.48
+                and ast_speech <= 0.18
+                and s_speech < 0.30
+                and (s_sing + s_speech_bgm >= 0.25 or ast_sing >= 0.04)
+            ):
+                conf = round(min(0.95, max(s_sing, ast_music * (1.0 - ast_speech), ast_sing)), 4)
                 fused.append(
                     FusedWindow(
                         start_ms=win.start_ms,
                         end_ms=win.end_ms,
                         label=SegmentLabel.SINGING.value,
-                        confidence=round((ast_sing + s_sing) / 2.0, 4),
+                        confidence=conf,
+                        model_name=model_label,
+                        needs_review=conf < 0.65,
+                        raw_scores=raw,
+                    )
+                )
+                continue
+
+            if ast_sing >= 0.35 and ast_music >= 0.35 and ast_sing > ast_speech * 1.1:
+                conf = round(max(ast_sing, (ast_sing + s_sing) / 2.0), 4)
+                fused.append(
+                    FusedWindow(
+                        start_ms=win.start_ms,
+                        end_ms=win.end_ms,
+                        label=SegmentLabel.SINGING.value,
+                        confidence=conf,
+                        model_name=model_label,
+                        needs_review=conf < 0.65,
+                        raw_scores=raw,
+                    )
+                )
+                continue
+
+            if ast_music >= 0.48 and ast_speech <= 0.18 and s_speech < 0.30:
+                fused.append(
+                    FusedWindow(
+                        start_ms=win.start_ms,
+                        end_ms=win.end_ms,
+                        label=SegmentLabel.INSTRUMENTAL.value,
+                        confidence=round(ast_music, 4),
+                        model_name=model_label,
+                        needs_review=False,
+                        raw_scores=raw,
+                    )
+                )
+                continue
+
+            if ast_speech >= 0.48:
+                fused.append(
+                    FusedWindow(
+                        start_ms=win.start_ms,
+                        end_ms=win.end_ms,
+                        label=SegmentLabel.SPEECH.value,
+                        confidence=round(max(ast_speech, total_speech), 4),
+                        model_name=model_label,
+                        needs_review=False,
+                        raw_scores=raw,
+                    )
+                )
+                continue
+
+            if (
+                ast_music >= 0.45
+                and 0.18 < ast_speech < 0.48
+                and s_speech < 0.35
+                and s_speech_bgm >= 0.35
+            ):
+                fused.append(
+                    FusedWindow(
+                        start_ms=win.start_ms,
+                        end_ms=win.end_ms,
+                        label=SegmentLabel.UNKNOWN.value,
+                        confidence=round(max(ast_music, s_speech_bgm), 4),
                         model_name=model_label,
                         needs_review=True,
                         raw_scores=raw,
@@ -199,6 +284,27 @@ def fuse_predictions(
     return fused
 
 
+def _merge_score_maps(
+    sums: dict[str, float],
+    counts: dict[str, int],
+    extra_sums: dict[str, float],
+    extra_counts: dict[str, int],
+) -> None:
+    for key, total in extra_sums.items():
+        sums[key] = sums.get(key, 0.0) + float(total)
+        counts[key] = counts.get(key, 0) + int(extra_counts.get(key, 1))
+
+
+def _resolve_singing_label(singing_ms: int, acapella_ms: int, fallback: str) -> str:
+    if singing_ms == 0 and acapella_ms == 0:
+        return fallback
+    return (
+        SegmentLabel.SINGING_ACAPELLA.value
+        if acapella_ms > singing_ms
+        else SegmentLabel.SINGING.value
+    )
+
+
 def merge_window_predictions(
     fused_windows: list[FusedWindow],
     *,
@@ -217,6 +323,7 @@ def merge_window_predictions(
         if win.label == SILENCE_LABEL:
             continue
         if not spans:
+            dur = max(0, win.end_ms - win.start_ms)
             spans.append(
                 {
                     "start_ms": win.start_ms,
@@ -225,21 +332,36 @@ def merge_window_predictions(
                     "confidences": [win.confidence],
                     "models": {win.model_name},
                     "needs_review": win.needs_review,
-                    "raw_scores": dict(win.raw_scores),
+                    "score_sums": {k: float(v) for k, v in win.raw_scores.items()},
+                    "score_counts": {k: 1 for k in win.raw_scores},
+                    "singing_ms": dur if win.label == SegmentLabel.SINGING.value else 0,
+                    "acapella_ms": dur if win.label == SegmentLabel.SINGING_ACAPELLA.value else 0,
                 }
             )
             continue
 
         prev = spans[-1]
         if prev["label"] == win.label and win.start_ms <= prev["end_ms"] + 2500:
+            added_dur = max(0, max(prev["end_ms"], win.end_ms) - prev["end_ms"])
             prev["end_ms"] = max(prev["end_ms"], win.end_ms)
             prev["confidences"].append(win.confidence)
             prev["models"].add(win.model_name)
             prev["needs_review"] = prev["needs_review"] or win.needs_review
+            _merge_score_maps(
+                prev["score_sums"],
+                prev["score_counts"],
+                win.raw_scores,
+                {k: 1 for k in win.raw_scores},
+            )
+            if win.label == SegmentLabel.SINGING.value:
+                prev["singing_ms"] += added_dur
+            elif win.label == SegmentLabel.SINGING_ACAPELLA.value:
+                prev["acapella_ms"] += added_dur
         else:
             start_ms = max(win.start_ms, prev["end_ms"])
             end_ms = max(start_ms, win.end_ms)
             if end_ms > start_ms:
+                dur = end_ms - start_ms
                 spans.append(
                     {
                         "start_ms": start_ms,
@@ -248,7 +370,12 @@ def merge_window_predictions(
                         "confidences": [win.confidence],
                         "models": {win.model_name},
                         "needs_review": win.needs_review,
-                        "raw_scores": dict(win.raw_scores),
+                        "score_sums": {k: float(v) for k, v in win.raw_scores.items()},
+                        "score_counts": {k: 1 for k in win.raw_scores},
+                        "singing_ms": dur if win.label == SegmentLabel.SINGING.value else 0,
+                        "acapella_ms": (
+                            dur if win.label == SegmentLabel.SINGING_ACAPELLA.value else 0
+                        ),
                     }
                 )
 
@@ -267,7 +394,7 @@ def merge_window_predictions(
             cur["label"] in singing_labels
             and idx + 2 < len(spans)
             and spans[idx + 1]["label"] in bridgeable_labels
-            and spans[idx + 2]["label"] == cur["label"]
+            and spans[idx + 2]["label"] in singing_labels
             and (spans[idx + 1]["end_ms"] - spans[idx + 1]["start_ms"]) <= max_gap_bridge_ms
         ):
             nxt_song = spans[idx + 2]
@@ -275,15 +402,30 @@ def merge_window_predictions(
             cur["confidences"].extend(nxt_song["confidences"])
             cur["models"].update(nxt_song["models"])
             cur["needs_review"] = cur["needs_review"] or nxt_song["needs_review"]
+            _merge_score_maps(
+                cur["score_sums"],
+                cur["score_counts"],
+                nxt_song["score_sums"],
+                nxt_song["score_counts"],
+            )
+            cur["singing_ms"] += nxt_song["singing_ms"]
+            cur["acapella_ms"] += nxt_song["acapella_ms"]
+            cur["label"] = _resolve_singing_label(
+                cur["singing_ms"], cur["acapella_ms"], cur["label"]
+            )
             spans[idx + 2] = cur
             idx += 2
             continue
 
-        # Also bridge direct short silence gap between same singing label.
+        # Also bridge short silence gaps or separated singing/acapella spans.
         if (
             cur["label"] in singing_labels
             and idx + 1 < len(spans)
-            and spans[idx + 1]["label"] == cur["label"]
+            and spans[idx + 1]["label"] in singing_labels
+            and (
+                spans[idx + 1]["label"] == cur["label"]
+                or spans[idx + 1]["start_ms"] > cur["end_ms"]
+            )
             and (spans[idx + 1]["start_ms"] - cur["end_ms"]) <= max_gap_bridge_ms
         ):
             nxt_song = spans[idx + 1]
@@ -291,6 +433,17 @@ def merge_window_predictions(
             cur["confidences"].extend(nxt_song["confidences"])
             cur["models"].update(nxt_song["models"])
             cur["needs_review"] = cur["needs_review"] or nxt_song["needs_review"]
+            _merge_score_maps(
+                cur["score_sums"],
+                cur["score_counts"],
+                nxt_song["score_sums"],
+                nxt_song["score_counts"],
+            )
+            cur["singing_ms"] += nxt_song["singing_ms"]
+            cur["acapella_ms"] += nxt_song["acapella_ms"]
+            cur["label"] = _resolve_singing_label(
+                cur["singing_ms"], cur["acapella_ms"], cur["label"]
+            )
             spans[idx + 1] = cur
             idx += 1
             continue
@@ -310,6 +463,10 @@ def merge_window_predictions(
             needs_review = True
 
         avg_conf = sum(sp["confidences"]) / max(1, len(sp["confidences"]))
+        avg_scores = {
+            k: round(sp["score_sums"][k] / max(1, sp["score_counts"][k]), 4)
+            for k in sp["score_sums"]
+        }
         model_str = "+".join(sorted(sp["models"]))
         drafts.append(
             DetectionSegmentDraft(
@@ -319,7 +476,7 @@ def merge_window_predictions(
                 confidence=round(float(avg_conf), 4),
                 model_name=model_str[:128],
                 needs_review=needs_review,
-                raw_scores=sp["raw_scores"],
+                raw_scores=avg_scores,
             )
         )
 
@@ -439,22 +596,119 @@ def _split_overlong_cluster(
     )
 
 
+def _has_speech_overlap(ordered: Sequence[Any], start_ms: int, end_ms: int) -> bool:
+    """Return True if any SPEECH segment overlaps `[start_ms, end_ms]`."""
+    if end_ms <= start_ms:
+        return False
+    for d in ordered:
+        d_start = int(d.start_ms)
+        d_end = int(d.end_ms)
+        if d_end <= start_ms:
+            continue
+        if d_start >= end_ms:
+            break
+        if (
+            d.label == SegmentLabel.SPEECH.value
+            and min(d_end, end_ms) > max(d_start, start_ms)
+        ):
+            return True
+    return False
+
+
+def _expand_cluster_instrumentals(
+    clusters: list[DenseSingingCluster],
+    ordered: Sequence[Any],
+    *,
+    safe_max_ms: int,
+    max_intro_expand_ms: int,
+    max_outro_expand_ms: int,
+) -> None:
+    """Extend validated cluster bounds into contiguous adjacent instrumental intro/outro spans."""
+    if max_intro_expand_ms <= 0 and max_outro_expand_ms <= 0:
+        return
+
+    for idx, cluster in enumerate(clusters):
+        prev_end = clusters[idx - 1].end_ms if idx > 0 else 0
+        next_start = clusters[idx + 1].start_ms if idx + 1 < len(clusters) else None
+
+        orig_start = cluster.start_ms
+        orig_end = cluster.end_ms
+        new_start = orig_start
+        new_end = orig_end
+
+        if max_intro_expand_ms > 0:
+            min_allowed = max(prev_end, orig_start - max_intro_expand_ms, orig_end - safe_max_ms)
+            cursor = orig_start
+            for d in reversed(ordered):
+                d_start = int(d.start_ms)
+                d_end = int(d.end_ms)
+                if d_start >= cursor:
+                    continue
+                if d_end <= min_allowed:
+                    break
+                if cursor - d_end > 2000 or d.label != SegmentLabel.INSTRUMENTAL.value:
+                    break
+                cand_start = max(min_allowed, d_start)
+                if cand_start < new_start and not _has_speech_overlap(
+                    ordered, cand_start, orig_start
+                ):
+                    new_start = cand_start
+                    cursor = cand_start
+                    if cursor <= min_allowed:
+                        break
+                else:
+                    break
+
+        if max_outro_expand_ms > 0:
+            max_allowed = min(orig_end + max_outro_expand_ms, new_start + safe_max_ms)
+            if next_start is not None:
+                max_allowed = min(max_allowed, next_start)
+            cursor = orig_end
+            for d in ordered:
+                d_start = int(d.start_ms)
+                d_end = int(d.end_ms)
+                if d_end <= cursor:
+                    continue
+                if d_start >= max_allowed:
+                    break
+                if d_start - cursor > 2000 or d.label != SegmentLabel.INSTRUMENTAL.value:
+                    break
+                cand_end = min(max_allowed, d_end)
+                if cand_end > new_end and not _has_speech_overlap(ordered, orig_end, cand_end):
+                    new_end = cand_end
+                    cursor = cand_end
+                    if cursor >= max_allowed:
+                        break
+                else:
+                    break
+
+        if new_start != orig_start or new_end != orig_end:
+            cluster.start_ms = new_start
+            cluster.end_ms = new_end
+            cluster.density = round(
+                cluster.singing_duration_ms / max(1, new_end - new_start), 4
+            )
+
+
 def build_dense_singing_clusters(
     detections: Sequence[Any],
     *,
     max_gap_ms: int = 45_000,
     max_gap_speech_ms: int = 20_000,
     max_single_speech_ms: int = 18_000,
-    min_cluster_span_ms: int = 120_000,
-    max_cluster_span_ms: int = 300_000,
+    min_cluster_span_ms: int = 90_000,
+    max_cluster_span_ms: int = 360_000,
     min_singing_ms: int | None = None,
     min_density: float = 0.35,
+    max_intro_expand_ms: int = 16_000,
+    max_outro_expand_ms: int = 10_000,
 ) -> list[DenseSingingCluster]:
     """Cluster dense singing detections into bounded `[min, max]` clip regions.
 
     Bridges short instrumental breaks / intermittent speech misclassifications inside a song,
     splits across sustained talk gaps or along natural breaks when exceeding `max_cluster_span_ms`,
-    and drops brief segments below `min_cluster_span_ms`.
+    drops brief segments below `min_cluster_span_ms`, and extends into adjacent instrumental
+    intro/outro spans without crossing speech.
     """
     safe_min_ms = max(1_000, int(min_cluster_span_ms))
     safe_max_ms = max(safe_min_ms, int(max_cluster_span_ms))
@@ -530,5 +784,12 @@ def build_dense_singing_clusters(
                     )
                 )
 
+    _expand_cluster_instrumentals(
+        result,
+        ordered,
+        safe_max_ms=safe_max_ms,
+        max_intro_expand_ms=max_intro_expand_ms,
+        max_outro_expand_ms=max_outro_expand_ms,
+    )
     return result
 

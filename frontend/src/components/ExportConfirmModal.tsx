@@ -14,6 +14,14 @@ interface ExportConfirmModalProps {
   onExportStarted: (jobId: number) => void;
 }
 
+function describeCrf(value: number): string {
+  if (value <= 17) return "极高画质 · 文件很大";
+  if (value <= 22) return "高画质 · 文件较大";
+  if (value <= 26) return value === 23 ? "推荐均衡 · 默认" : "推荐均衡";
+  if (value <= 32) return "偏小体积 · 轻微压缩";
+  return "高压缩 · 画质明显下降";
+}
+
 export function ExportConfirmModal({
   projectId,
   segmentIds,
@@ -24,17 +32,27 @@ export function ExportConfirmModal({
   const [exportMode, setExportMode] = useState<"encode" | "copy" | "audio_only">("encode");
   const [videoCodec, setVideoCodec] = useState("h264");
   const [audioCodec, setAudioCodec] = useState("aac");
-  const [crf, setCrf] = useState(20);
+  const [crf, setCrf] = useState(23);
+  const [crfInput, setCrfInput] = useState("23");
   const [conflictPolicy, setConflictPolicy] = useState<"rename" | "overwrite" | "skip">("rename");
   const [subfolder, setSubfolder] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const parsedCrf = crfInput.trim() === "" ? NaN : Number(crfInput.trim());
+  const crfValid =
+    exportMode !== "encode" ||
+    (Number.isInteger(parsedCrf) && parsedCrf >= 0 && parsedCrf <= 51);
+  const effectiveCrf =
+    Number.isInteger(parsedCrf) && parsedCrf >= 0 && parsedCrf <= 51 ? parsedCrf : crf;
+  const sliderCrf = Math.min(35, Math.max(14, effectiveCrf));
+  const isBeyondSlider = effectiveCrf < 14 || effectiveCrf > 35;
 
   const previewPayload: ExportPreviewRequest = {
     segment_ids: segmentIds,
     export_mode: exportMode,
     video_codec: videoCodec,
     audio_codec: audioCodec,
-    crf,
+    crf: effectiveCrf,
     conflict_policy: conflictPolicy,
     output_subfolder: subfolder.trim() || undefined,
   };
@@ -42,7 +60,7 @@ export function ExportConfirmModal({
   const { data: preview, isLoading, error } = useQuery({
     queryKey: ["export-preview", projectId, previewPayload],
     queryFn: () => api.previewExport(projectId, previewPayload),
-    enabled: directory.ready,
+    enabled: directory.ready && crfValid,
   });
 
   const exportMutation = useMutation({
@@ -102,25 +120,15 @@ export function ExportConfirmModal({
 
             {exportMode === "encode" && (
               <div>
-                <label className="block text-[var(--muted)] mb-1">视频编码 / 质量 (CRF/CQ)</label>
-                <div className="flex gap-2">
-                  <select
-                    value={videoCodec}
-                    onChange={(e) => setVideoCodec(e.target.value)}
-                    className="h-8 flex-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2 text-[var(--text)]"
-                  >
-                    <option value="h264">H.264 (高兼容)</option>
-                    <option value="h265">H.265 / HEVC</option>
-                  </select>
-                  <input
-                    type="number"
-                    min={12}
-                    max={36}
-                    value={crf}
-                    onChange={(e) => setCrf(Number(e.target.value))}
-                    className="h-8 w-16 rounded border border-[var(--control)] bg-[var(--ground)] px-2 text-[var(--text)] tabular-nums"
-                  />
-                </div>
+                <label className="block text-[var(--muted)] mb-1">视频编码器</label>
+                <select
+                  value={videoCodec}
+                  onChange={(e) => setVideoCodec(e.target.value)}
+                  className="h-8 w-full rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 text-[var(--text)]"
+                >
+                  <option value="h264">H.264 (高兼容)</option>
+                  <option value="h265">H.265 / HEVC</option>
+                </select>
               </div>
             )}
 
@@ -151,6 +159,94 @@ export function ExportConfirmModal({
                 <option value="overwrite">覆盖导出目标</option>
               </select>
             </div>
+
+            {exportMode === "encode" && (
+              <div className="sm:col-span-2 md:col-span-3 rounded border border-[var(--border)] bg-[var(--ground)] p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label htmlFor="export-cq-input" className="font-medium text-[var(--text)]">
+                      质量参数（CQ / CRF）
+                    </label>
+                    <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
+                      {describeCrf(effectiveCrf)}
+                    </span>
+                    {crfValid && isBeyondSlider && (
+                      <span className="rounded border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] text-[var(--warn-fg)]">
+                        已超出滑块范围（输入值 {effectiveCrf} 生效）
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="export-cq-input"
+                      type="number"
+                      min={0}
+                      max={51}
+                      step={1}
+                      value={crfInput}
+                      aria-label="CQ/CRF 数值"
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setCrfInput(raw);
+                        const num = Number(raw.trim());
+                        if (raw.trim() !== "" && Number.isInteger(num) && num >= 0 && num <= 51) {
+                          setCrf(num);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (!crfValid) {
+                          setCrfInput(String(crf));
+                        }
+                      }}
+                      className="h-7 w-20 rounded border border-[var(--control)] bg-[var(--surface)] px-2 text-center text-[var(--text)] tabular-nums"
+                    />
+                    {(!crfValid || effectiveCrf !== 23) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCrf(23);
+                          setCrfInput("23");
+                        }}
+                        className="h-7 rounded border border-[var(--control)] bg-[var(--raised)] px-2 text-[11px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--active)]"
+                      >
+                        恢复默认 23
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <input
+                  type="range"
+                  min={14}
+                  max={35}
+                  step={1}
+                  value={sliderCrf}
+                  aria-label="CQ/CRF 质量滑块"
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setCrf(next);
+                    setCrfInput(String(next));
+                  }}
+                  className="w-full accent-[var(--accent)] cursor-pointer"
+                />
+
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--faint)] tabular-nums">
+                  <span>14 ← 数值越小：画质越高 · 文件越大</span>
+                  <span className="text-[var(--muted)]">默认 23</span>
+                  <span>数值越大：画质越低 · 文件越小 → 35</span>
+                </div>
+
+                <p className="text-[11px] text-[var(--muted)] leading-relaxed">
+                  提示：CQ/CRF 数值与文件大小成反比——例如设为 10 会比 23 生成大很多的文件，设为 28 则文件更小；右侧输入框支持填写 0–51（可超出滑块范围）。
+                </p>
+
+                {!crfValid && (
+                  <p role="alert" className="text-[11px] text-[var(--danger-fg)]">
+                    请输入 0 到 51 之间的整数 CQ/CRF 值。
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="sm:col-span-2 md:col-span-3">
               <label className="block text-[var(--muted)] mb-1">
@@ -235,7 +331,7 @@ export function ExportConfirmModal({
             </button>
             <button
               type="button"
-              disabled={needsDirectory || !directory.ready || !preview || preview.items.length === 0 || exportMutation.isPending}
+              disabled={!crfValid || needsDirectory || !directory.ready || !preview || preview.items.length === 0 || exportMutation.isPending}
               onClick={() => exportMutation.mutate()}
               className="h-8 inline-flex items-center gap-1.5 rounded-md bg-[var(--primary-bg)] px-4 font-medium text-[var(--primary-ink)] hover:bg-[var(--primary-hover)] disabled:opacity-40 tabular-nums"
             >

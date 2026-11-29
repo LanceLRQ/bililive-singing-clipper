@@ -41,8 +41,8 @@ class Settings(BaseSettings):
     ai_device: str = "auto"
     ai_model_profile: str = "smad_plus_ast_selective"
     hf_endpoint: str = "https://hf-mirror.com"
-    auto_clip_min_duration_sec: int = 120
-    auto_clip_max_duration_sec: int = 300
+    auto_clip_min_duration_sec: int = 90
+    auto_clip_max_duration_sec: int = 360
 
     @property
     def effective_redis_url(self) -> str | None:

@@ -116,8 +116,8 @@ export function SettingsPage() {
         export_conflict_policy: form.export_conflict_policy,
         ai_model_profile: form.ai_model_profile,
         ai_device_preference: form.ai_device_preference,
-        auto_clip_min_duration_sec: Number(form.auto_clip_min_duration_sec ?? 120),
-        auto_clip_max_duration_sec: Number(form.auto_clip_max_duration_sec ?? 300),
+        auto_clip_min_duration_sec: Number(form.auto_clip_min_duration_sec ?? 90),
+        auto_clip_max_duration_sec: Number(form.auto_clip_max_duration_sec ?? 360),
         recording_filename_pattern: form.recording_filename_pattern ?? "",
         recording_dir_pattern: form.recording_dir_pattern ?? "",
       };
@@ -159,8 +159,8 @@ export function SettingsPage() {
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     setMessage(null);
-    const minSec = Number(form.auto_clip_min_duration_sec ?? 120);
-    const maxSec = Number(form.auto_clip_max_duration_sec ?? 300);
+    const minSec = Number(form.auto_clip_min_duration_sec ?? 90);
+    const maxSec = Number(form.auto_clip_max_duration_sec ?? 360);
     if (!Number.isFinite(minSec) || minSec < 30 || minSec > 3600) {
       setMessage({ ok: false, text: "自动剪辑最小时长需在 30 至 3600 秒之间。" });
       return;
@@ -537,7 +537,7 @@ export function SettingsPage() {
               min={30}
               max={3600}
               step={10}
-              value={form.auto_clip_min_duration_sec ?? 120}
+              value={form.auto_clip_min_duration_sec ?? 90}
               onChange={(e) =>
                 setForm((prev) => ({
                   ...prev,
@@ -563,7 +563,7 @@ export function SettingsPage() {
               min={60}
               max={7200}
               step={10}
-              value={form.auto_clip_max_duration_sec ?? 300}
+              value={form.auto_clip_max_duration_sec ?? 360}
               onChange={(e) =>
                 setForm((prev) => ({
                   ...prev,

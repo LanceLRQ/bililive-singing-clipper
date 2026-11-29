@@ -4,8 +4,11 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   FileVideo,
   Folder,
+  FolderOpen,
+  Play,
   RefreshCw,
   Search,
   Sparkles,
@@ -15,8 +18,13 @@ import { api, ApiError } from "@/api/client";
 import type { FileEntry } from "@/api/types";
 import { StatusBadge } from "@/components/StatusBadge";
 import { DesktopDirectoryAction } from "@/components/DesktopDirectoryAction";
-import { isTauriRuntime } from "@/lib/desktop";
-import { AI_RUNTIME_HINT, useDesktopAiAvailable, useDesktopDirectory } from "@/lib/desktopQueries";
+import { getFileManagerLabel, isTauriRuntime } from "@/lib/desktop";
+import {
+  AI_RUNTIME_HINT,
+  openManagedPath,
+  useDesktopAiAvailable,
+  useDesktopDirectory,
+} from "@/lib/desktopQueries";
 import { formatBytes, formatDateTime, formatDuration } from "@/lib/format";
 import {
   formatRecordedTime,
@@ -44,9 +52,17 @@ function getInitialGroupMode(): TimeGroupMode {
 }
 
 export function FileBrowserPage() {
+  const desktop = isTauriRuntime();
+  const fmLabel = getFileManagerLabel();
   const directory = useDesktopDirectory("recording");
   const aiAvailable = useDesktopAiAvailable();
   const queryClient = useQueryClient();
+
+  const handleDesktopPathAction = (relativePath: string, action: "open" | "reveal") => {
+    void openManagedPath("recordings", relativePath, action).catch((err) => {
+      setBanner(err instanceof Error ? err.message : String(err));
+    });
+  };
 
   const [currentPath, setCurrentPath] = useState("");
   const [search, setSearch] = useState("");
@@ -204,7 +220,18 @@ export function FileBrowserPage() {
         {formatDateTime(item.mtime)}
       </td>
       <td className="px-3 py-3 whitespace-nowrap" />
-      <td className="px-3 py-3 text-right whitespace-nowrap" />
+      <td className="px-3 py-3 text-right whitespace-nowrap">
+        {desktop && (
+          <button
+            type="button"
+            onClick={() => handleDesktopPathAction(item.relative_path, "open")}
+            title={`在${fmLabel}中打开文件夹`}
+            className="inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)]"
+          >
+            <ExternalLink className="h-3 w-3" /> 打开文件夹
+          </button>
+        )}
+      </td>
     </tr>
   );
 
@@ -292,6 +319,28 @@ export function FileBrowserPage() {
         <td className="px-3 py-3 text-right whitespace-nowrap space-x-2">
           {item.is_supported_media && (
             <>
+              {desktop && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleDesktopPathAction(item.relative_path, "open")}
+                    title="使用默认播放器播放"
+                    aria-label={`默认播放器播放 ${item.name}`}
+                    className="inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2 py-1 text-xs text-[var(--text)] hover:bg-[var(--raised)]"
+                  >
+                    <Play className="h-3 w-3" /> 播放
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDesktopPathAction(item.relative_path, "reveal")}
+                    title={`在${fmLabel}中定位`}
+                    aria-label={`在${fmLabel}中定位 ${item.name}`}
+                    className="inline-flex items-center gap-1 rounded border border-[var(--control)] bg-[var(--ground)] px-2 py-1 text-xs text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)]"
+                  >
+                    <FolderOpen className="h-3 w-3" /> 定位
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => probeMutation.mutate(item.relative_path)}
@@ -367,6 +416,28 @@ export function FileBrowserPage() {
         {item.is_supported_media && (
           <div className="flex items-center gap-2 shrink-0">
             <StatusBadge status={item.project_status} />
+            {desktop && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleDesktopPathAction(item.relative_path, "open")}
+                  title="使用默认播放器播放"
+                  aria-label={`默认播放器播放 ${item.name}`}
+                  className="inline-flex items-center rounded border border-[var(--control)] bg-[var(--ground)] p-1.5 text-[var(--text)] hover:bg-[var(--raised)]"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDesktopPathAction(item.relative_path, "reveal")}
+                  title={`在${fmLabel}中定位`}
+                  aria-label={`在${fmLabel}中定位 ${item.name}`}
+                  className="inline-flex items-center rounded border border-[var(--control)] bg-[var(--ground)] p-1.5 text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)]"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                </button>
+              </>
+            )}
             {item.project_id ? (
               <Link
                 to={`/projects/${item.project_id}`}

@@ -133,7 +133,7 @@ def build_ffmpeg_clip_args(
     export_mode: str = "encode",
     video_codec: str = "h264",
     audio_codec: str = "aac",
-    crf: int = 20,
+    crf: int = 23,
     allow_gpu: bool = True,
     use_cuda_hwaccel: bool | None = None,
 ) -> list[str]:
@@ -222,7 +222,7 @@ def build_ffmpeg_clip_args(
                 ]
             )
         elif resolved_v.endswith("_videotoolbox"):
-            quality = max(25, min(90, round(105 - crf * 2)))
+            quality = max(10, min(95, round(105 - crf * 2)))
             args.extend(["-q:v", str(quality), "-allow_sw", "1"])
         else:
             args.extend(["-crf", str(crf), "-preset", "medium"])
@@ -467,7 +467,7 @@ def execute_ffmpeg_clip(
     export_mode: str = "encode",
     video_codec: str = "h264",
     audio_codec: str = "aac",
-    crf: int = 20,
+    crf: int = 23,
     is_cancelled: Callable[[], bool] | None = None,
     on_progress: ProgressCallback | None = None,
 ) -> ClipExecResult:

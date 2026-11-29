@@ -181,18 +181,18 @@ def test_build_dense_singing_clusters_merges_interludes_splits_speech_and_filter
     clusters = build_dense_singing_clusters(detections)
     assert len(clusters) == 5
 
-    # Default bounds [120s, 300s] strictly enforced on every generated clip
+    # Default bounds [90s, 360s] strictly enforced on every generated clip
     for c in clusters:
-        assert 120_000 <= (c.end_ms - c.start_ms) <= 300_000
+        assert 90_000 <= (c.end_ms - c.start_ms) <= 360_000
 
     assert clusters[0].start_ms == 140_000
     assert clusters[0].end_ms == 280_000
     assert clusters[0].label == "singing"
 
-    # Overlong block split at natural speech+instrumental gap [520_000..534_000]
+    # Overlong block (>360s) splits at natural speech+instrumental break and absorbs adjacent intro
     assert clusters[1].start_ms == 320_000
     assert clusters[1].end_ms == 520_000
-    assert clusters[2].start_ms == 534_000
+    assert clusters[2].start_ms == 528_000
     assert clusters[2].end_ms == 724_000
 
     # Single 420s acapella block split into two equal 210s parts
@@ -408,3 +408,81 @@ def test_checkpoint_resume_and_in_flight_dedup(admin_client, test_db_factory, sa
         assert resumed.current_chunk == 2
         assert extracted_starts == [300.0]
         assert smad.calls == 1
+
+
+def test_ast_review_gating_coalescing_and_soft_vocal_rescue():
+    from app.ai.pipeline import _coalesce_ast_review_ranges, _needs_ast_review
+
+    # SMAD speech_music and low-music none trigger review; high-confidence singing & silence skip.
+    w0 = WindowPrediction(0, 4000, "smad", _smad_scores(0.85, 0.08, 0.04, 0.03), 0.12)
+    w1 = WindowPrediction(2000, 6000, "smad", _smad_scores(0.18, 0.72, 0.05, 0.05), 0.15)
+    w2 = WindowPrediction(4000, 8000, "smad", _smad_scores(0.22, 0.68, 0.04, 0.06), 0.14)
+    w3 = WindowPrediction(6000, 10000, "smad", _smad_scores(0.16, 0.70, 0.05, 0.09), 0.14)
+    w_quiet = WindowPrediction(12000, 16000, "smad", _smad_scores(0.0, 0.0, 0.0, 1.0), 0.001)
+    assert _needs_ast_review(w0) is False
+    assert _needs_ast_review(w1) is True
+    assert _needs_ast_review(w2) is True
+    assert _needs_ast_review(w3) is True
+    assert _needs_ast_review(w_quiet) is False
+
+    coalesced = _coalesce_ast_review_ranges([w0, w1, w2, w3, w_quiet], min_step_ms=4000)
+    assert coalesced == [(2000, 8000), (6000, 10000)]
+
+    # AST music + low speech rescues soft vocals mislabeled speech_music by SMAD,
+    # while AST high speech rejects BGM chat falsely leaning toward singing_music.
+    smad_wins = [
+        WindowPrediction(0, 12000, "smad", _smad_scores(0.18, 0.74, 0.04, 0.04), 0.15),
+        WindowPrediction(12000, 24000, "smad", _smad_scores(0.62, 0.30, 0.04, 0.04), 0.10),
+    ]
+    ast_wins = [
+        WindowPrediction(
+            0,
+            12000,
+            "ast",
+            {"singing": 0.08, "acapella_humming": 0.0, "speech": 0.04, "music": 0.76},
+            0.15,
+        ),
+        WindowPrediction(
+            12000,
+            24000,
+            "ast",
+            {"singing": 0.04, "acapella_humming": 0.0, "speech": 0.72, "music": 0.58},
+            0.10,
+        ),
+    ]
+    drafts = merge_window_predictions(fuse_predictions(smad_wins, ast_wins))
+    assert [d.label for d in drafts] == ["singing", "speech"]
+
+
+def test_cluster_instrumental_intro_outro_expansion_respects_speech():
+    def _seg(start_ms: int, end_ms: int, label: str) -> DetectionSegmentDraft:
+        return DetectionSegmentDraft(
+            start_ms=start_ms,
+            end_ms=end_ms,
+            label=label,
+            confidence=0.85,
+            model_name="mock",
+            needs_review=False,
+        )
+
+    detections = [
+        _seg(0, 12_000, "speech"),
+        _seg(12_000, 20_000, "instrumental"),  # contiguous intro before singing
+        _seg(20_000, 110_000, "singing"),      # 90s singing core
+        _seg(110_000, 126_000, "instrumental"),  # 16s outro (clamped to max 10s)
+        _seg(126_000, 150_000, "speech"),
+    ]
+    clusters = build_dense_singing_clusters(detections)
+    assert len(clusters) == 1
+    assert clusters[0].start_ms == 12_000
+    assert clusters[0].end_ms == 120_000
+
+    # Intro expansion never crosses a speech block even when instrumental precedes it.
+    detections_blocked = [
+        _seg(0, 8_000, "instrumental"),
+        _seg(8_000, 16_000, "speech"),
+        _seg(16_000, 116_000, "singing"),
+    ]
+    blocked_clusters = build_dense_singing_clusters(detections_blocked)
+    assert len(blocked_clusters) == 1
+    assert blocked_clusters[0].start_ms == 16_000

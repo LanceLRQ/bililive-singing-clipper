@@ -5,10 +5,13 @@ import type {
   BatchProjectResponse,
   CreateExportRequest,
   DashboardSummary,
+  DeleteExportJobResponse,
+  DesktopResolvePathResponse,
   DetectionSegment,
   DirectoryBrowseResponse,
   EditSegmentInput,
   ExportJobDetail,
+  ExportJobListResponse,
   ExportPreviewRequest,
   ExportPreviewResponse,
   FileBrowserResponse,
@@ -152,6 +155,16 @@ export const api = {
   getFilePreview(relativePath: string) {
     const qs = new URLSearchParams({ path: relativePath });
     return request<FilePreviewData>(`/api/files/preview?${qs.toString()}`);
+  },
+  resolveDesktopPath(
+    kind: "recordings" | "exports",
+    path: string,
+    fallbackParent = false
+  ) {
+    const qs = new URLSearchParams({ kind });
+    if (path) qs.set("path", path);
+    if (fallbackParent) qs.set("fallback_parent", "true");
+    return request<DesktopResolvePathResponse>(`/api/files/desktop-resolve?${qs.toString()}`);
   },
   analyzeFile(payload: {
     relative_path: string;
@@ -325,14 +338,27 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
-  listExportJobs(projectId?: number) {
-    const qs = projectId ? `?project_id=${projectId}` : "";
-    return request<ExportJobDetail[]>(`/api/exports/jobs${qs}`);
+  listExportJobs(params?: {
+    project_id?: number;
+    status?: string;
+    page?: number;
+    page_size?: number;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.project_id) qs.set("project_id", String(params.project_id));
+    if (params?.status) qs.set("status", params.status);
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.page_size) qs.set("page_size", String(params.page_size));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<ExportJobListResponse>(`/api/exports/jobs${suffix}`);
   },
   retryExportJob(jobId: number) {
     return request<ExportJobDetail>(`/api/exports/jobs/${jobId}/retry`, { method: "POST" });
   },
   cancelExportJob(jobId: number) {
     return request<ExportJobDetail>(`/api/exports/jobs/${jobId}/cancel`, { method: "POST" });
+  },
+  deleteExportJob(jobId: number) {
+    return request<DeleteExportJobResponse>(`/api/exports/jobs/${jobId}`, { method: "DELETE" });
   },
 };

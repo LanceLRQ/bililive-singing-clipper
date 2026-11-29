@@ -42,8 +42,8 @@ export function ProjectDetailPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [showReanalyzeConfirm, setShowReanalyzeConfirm] = useState(false);
   const [showAutoGenModal, setShowAutoGenModal] = useState(false);
-  const [autoMinSec, setAutoMinSec] = useState(120);
-  const [autoMaxSec, setAutoMaxSec] = useState(300);
+  const [autoMinSec, setAutoMinSec] = useState(90);
+  const [autoMaxSec, setAutoMaxSec] = useState(360);
   const [saveAsDefaultBounds, setSaveAsDefaultBounds] = useState(true);
   const [autoGenError, setAutoGenError] = useState<string | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
@@ -210,8 +210,8 @@ export function ProjectDetailPage() {
     queryFn: api.getSettings,
   });
   const aiAvailable = useDesktopAiAvailable();
-  const defaultMinSec = appSettings?.auto_clip_min_duration_sec ?? 120;
-  const defaultMaxSec = appSettings?.auto_clip_max_duration_sec ?? 300;
+  const defaultMinSec = appSettings?.auto_clip_min_duration_sec ?? 90;
+  const defaultMaxSec = appSettings?.auto_clip_max_duration_sec ?? 360;
 
   const { data: taskLogs } = useQuery({
     queryKey: ["project", id, "task-logs"],

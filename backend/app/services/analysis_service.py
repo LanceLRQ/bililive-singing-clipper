@@ -109,8 +109,8 @@ def resolve_auto_clip_bounds(
             app_cfg.get("auto_clip_max_duration_sec", settings.auto_clip_max_duration_sec)
         )
     else:
-        default_min = 120
-        default_max = 300
+        default_min = 90
+        default_max = 360
     min_sec = int(min_duration_sec if min_duration_sec is not None else default_min)
     max_sec = int(max_duration_sec if max_duration_sec is not None else default_max)
     if max_sec < min_sec:
@@ -124,8 +124,8 @@ def _populate_edit_segments_from_detections(
     detections: list[DetectionSegment],
     user_id: int | None = None,
     *,
-    min_duration_sec: int = 120,
-    max_duration_sec: int = 300,
+    min_duration_sec: int = 90,
+    max_duration_sec: int = 360,
 ) -> int:
     """Populate Layer B clip regions from dense singing clusters in Layer A detections."""
     clusters = build_dense_singing_clusters(

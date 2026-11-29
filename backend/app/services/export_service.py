@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from types import EllipsisType
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -17,8 +17,10 @@ from app.db.models import (
 )
 from app.schemas import (
     CreateExportRequest,
+    DeleteExportJobResponse,
     ExportFileOut,
     ExportJobDetailOut,
+    ExportJobListResponse,
     ExportPreviewItem,
     ExportPreviewRequest,
     ExportPreviewResponse,
@@ -423,7 +425,7 @@ def execute_export_job(db: Session, settings: Settings, job_id: int) -> ExportJo
                 export_mode=job.export_mode,
                 video_codec=job.video_codec,
                 audio_codec=job.audio_codec,
-                crf=job.crf or 20,
+                crf=job.crf if job.crf is not None else 23,
                 is_cancelled=_is_cancelled,
                 on_progress=_on_clip_progress,
             )
@@ -553,17 +555,57 @@ def cancel_export_job(
 
 
 def list_export_jobs(
-    db: Session, project_id: int | None = None, *, redis_url: str | None | EllipsisType = ...
-) -> list[ExportJobDetailOut]:
-    stmt = (
-        select(ExportJob, Project.title)
-        .join(Project, ExportJob.project_id == Project.id)
-        .order_by(ExportJob.created_at.desc())
-    )
+    db: Session,
+    project_id: int | None = None,
+    *,
+    status_filter: str | None = None,
+    page: int = 1,
+    page_size: int = 10,
+    redis_url: str | None | EllipsisType = ...,
+) -> ExportJobListResponse:
+    stmt = select(ExportJob, Project.title).join(Project, ExportJob.project_id == Project.id)
     if project_id is not None:
         stmt = stmt.where(ExportJob.project_id == project_id)
-    rows = list(db.execute(stmt.limit(50)).all())
-    return _build_job_details(db, rows, redis_url=redis_url)
+    if status_filter and status_filter.strip():
+        stmt = stmt.where(ExportJob.status == status_filter.strip())
+
+    total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    rows = list(
+        db.execute(
+            stmt.order_by(ExportJob.created_at.desc(), ExportJob.id.desc())
+            .offset(max(0, (page - 1) * page_size))
+            .limit(page_size)
+        ).all()
+    )
+    return ExportJobListResponse(
+        total=total,
+        page=page,
+        page_size=page_size,
+        items=_build_job_details(db, rows, redis_url=redis_url),
+    )
+
+
+def delete_export_job(
+    db: Session, settings: Settings, job_id: int
+) -> DeleteExportJobResponse:
+    """Delete a cancelled export job record without modifying any files on disk."""
+    job = db.get(ExportJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Export job not found")
+    if job.status != "cancelled":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="仅支持删除已取消的导出任务"
+        )
+    if settings.task_executor == "local" and get_local_runner().is_active("export", job_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="该导出任务仍在停止中，请稍后再试"
+        )
+
+    db.query(TaskLog).filter(TaskLog.export_job_id == job.id).delete(synchronize_session=False)
+    db.delete(job)
+    db.commit()
+    clear_job_progress(settings.effective_redis_url, job_id)
+    return DeleteExportJobResponse(deleted=True, files_preserved=True)
 
 
 def get_export_job_detail(
